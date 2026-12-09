@@ -1,0 +1,242 @@
+"""Streamlit dashboard for the Drone Security Analyst Agent."""
+from __future__ import annotations
+
+import time
+from datetime import datetime, timedelta
+
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+from drone_agent import SecurityAgent, parse_custom_frames, random_day, scripted_day
+from drone_agent.simulator import DAY, RESTRICTED_ZONES, ZONES
+
+st.set_page_config(page_title="Drone Security Analyst Agent", page_icon="🛸", layout="wide")
+
+SEV_COLOR = {"CRITICAL": "#FF4B4B", "HIGH": "#FF8C42", "MEDIUM": "#F5C542", "WARNING": "#4FC3F7", "INFO": "#9AA4B2"}
+st.markdown("""
+<style>
+.block-container {padding-top: 1.6rem;}
+.alert-card {border-left: 4px solid var(--c); background:#161B26; padding:.55rem .8rem; margin-bottom:.45rem; border-radius:6px;}
+.alert-card .t {color:#9AA4B2; font-size:.8rem;}
+.alert-card .rec {color:#B8C1CF; font-size:.82rem; margin-top:.15rem;}
+.log-line {font-family: ui-monospace, monospace; font-size:.85rem; padding:.1rem 0; color:#D5DAE3;}
+.summary {background:linear-gradient(90deg,#1B2A4A,#161B26); padding:.9rem 1.1rem; border-radius:10px; font-size:1.02rem;}
+</style>""", unsafe_allow_html=True)
+
+DEFAULT_CUSTOM = """# HH:MM | zone | frame description [| battery=NN | alt=NN]
+21:58 | main gate | Grey Toyota Camry car stopped near main gate
+22:05 | main gate | Person in black hoodie standing near main gate
+22:07 | main gate | Person in black hoodie standing at main gate, looking at the lock
+22:09 | main gate | Person in black hoodie standing at main gate
+22:12 | back fence | Person in black hoodie climbing back fence | battery=18
+22:14 | warehouse | Person in black hoodie near warehouse side door | alt=150
+"""
+
+
+@st.cache_resource(show_spinner=False)
+def build(source: str, n: int, seed: int, custom: str) -> tuple[SecurityAgent, list, float]:
+    if source == "Scripted day (curated)":
+        frames = scripted_day()
+    elif source == "Random day (scale test)":
+        frames = random_day(n, seed)
+    else:
+        frames = parse_custom_frames(custom)
+    agent = SecurityAgent()
+    t0 = time.perf_counter()
+    results = agent.run(frames)
+    return agent, results, time.perf_counter() - t0
+
+
+# ---------------------------------------------------------------- sidebar
+with st.sidebar:
+    st.markdown("## 🛸 Drone Security Agent")
+    st.caption("Docked drone · fixed property · simulated feed")
+    source = st.radio("Feed", ["Scripted day (curated)", "Random day (scale test)", "Custom frames (your input)"])
+    n, seed, custom = 0, 0, ""
+    if source == "Random day (scale test)":
+        n = st.slider("Frames", 100, 20000, 2000, step=100)
+        seed = st.number_input("Seed", 0, 9999, 7)
+    if source == "Custom frames (your input)":
+        custom = st.text_area("Frames", DEFAULT_CUSTOM, height=260)
+    st.divider()
+    st.caption("Pipeline: simulator → analyzer → entity tracker → rules → SQLite/FTS5 index → Q&A")
+
+try:
+    agent, results, elapsed = build(source, n, int(seed), custom)
+except ValueError as e:
+    st.error(str(e))
+    st.stop()
+
+frames = agent.frames
+alerts = agent.alerts
+if not frames:
+    st.warning("No frames to process.")
+    st.stop()
+
+# ---------------------------------------------------------------- header
+st.markdown("# Drone Security Analyst Agent")
+st.markdown(f"<div class='summary'>🧠 <b>Summary:</b> {agent.summary()}</div>", unsafe_allow_html=True)
+st.write("")
+c = st.columns(6)
+c[0].metric("Frames indexed", f"{len(frames):,}")
+c[1].metric("Detections", f"{sum(len(r.detections) for r in results):,}")
+c[2].metric("Unique objects", len(agent.tracker.entities))
+c[3].metric("Alerts", len(alerts))
+c[4].metric("Critical", sum(a.severity == "CRITICAL" for a in alerts))
+c[5].metric("ms per frame", f"{elapsed * 1000 / len(frames):.2f}")
+
+tab_over, tab_replay, tab_index, tab_ask, tab_arch = st.tabs(
+    ["📊 Overview", "▶️ Frame replay", "🗂️ Index search", "💬 Ask the agent", "🏗️ How it works"])
+
+# ---------------------------------------------------------------- overview
+with tab_over:
+    left, right = st.columns([3, 2])
+    with left:
+        st.subheader("Alerts")
+        sev_filter = st.multiselect("Severity", list(SEV_COLOR), default=list(SEV_COLOR)[:4], label_visibility="collapsed")
+        shown = [a for a in alerts if a.severity in sev_filter]
+        if not shown:
+            st.info("No alerts at this severity.")
+        for a in shown[:200]:
+            st.markdown(
+                f"<div class='alert-card' style='--c:{SEV_COLOR[a.severity]}'>"
+                f"<span class='t'>{a.ts:%H:%M} · frame {a.frame_id} · {a.rule}</span><br>"
+                f"<b style='color:{SEV_COLOR[a.severity]}'>{a.severity}</b> {a.message}"
+                f"<div class='rec'>→ {a.recommendation}</div></div>", unsafe_allow_html=True)
+    with right:
+        st.subheader("Event log")
+        box = st.container(height=520)
+        for ts, msg in agent.logs[-500:]:
+            box.markdown(f"<div class='log-line'>{msg}</div>", unsafe_allow_html=True)
+
+    st.subheader("Activity timeline")
+    det_rows = agent.index.query_detections(limit=100000)
+    if det_rows:
+        df = pd.DataFrame(det_rows)
+        df["ts"] = pd.to_datetime(df["ts"])
+        fig = px.scatter(df, x="ts", y="label", color="category", hover_data=["zone", "action", "frame_id"],
+                         color_discrete_map={"vehicle": "#4F8CFF", "person": "#FF8C42", "animal": "#7BD389"})
+        for a in alerts:
+            fig.add_vline(x=a.ts, line_color=SEV_COLOR[a.severity], line_width=1, opacity=.35)
+        fig.update_layout(height=max(300, 26 * df["label"].nunique() + 120), margin=dict(l=0, r=0, t=10, b=0),
+                          yaxis_title=None, xaxis_title=None, legend_title=None,
+                          plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
+        st.plotly_chart(fig, width="stretch")
+
+    st.subheader("Tracked objects (entity memory)")
+    ents = [{"id": e.entity_id, "object": e.label, "category": e.category, "first seen": e.first_seen.strftime("%H:%M"),
+             "last seen": e.last_seen.strftime("%H:%M"), "frames": len(e.sightings), "entries": e.entries,
+             "visits": e.visits, "zones": ", ".join(e.zones), "flagged": "⚠️" if e.flagged else ""}
+            for e in agent.tracker.entities.values()]
+    st.dataframe(pd.DataFrame(ents), hide_index=True, width="stretch")
+
+# ---------------------------------------------------------------- replay
+def site_map(upto: int):
+    fig = go.Figure()
+    for z, (x, y) in ZONES.items():
+        fig.add_trace(go.Scatter(x=[x], y=[y], mode="markers+text", text=[z], textposition="top center",
+                                 marker=dict(size=26, color="#FF4B4B" if z in RESTRICTED_ZONES else "#2A3346",
+                                             opacity=.45, symbol="square"), showlegend=False, hoverinfo="text"))
+    path = frames[max(0, upto - 15):upto + 1]
+    fig.add_trace(go.Scatter(x=[f.telemetry.x for f in path], y=[f.telemetry.y for f in path], mode="lines",
+                             line=dict(color="#4F8CFF", width=2, dash="dot"), showlegend=False, hoverinfo="skip"))
+    cur = frames[upto].telemetry
+    fig.add_trace(go.Scatter(x=[cur.x], y=[cur.y], mode="markers", marker=dict(size=16, color="#4F8CFF", symbol="diamond"),
+                             showlegend=False, hovertext=f"drone · {cur.altitude_m:.0f} m · {cur.battery_pct:.0f}%"))
+    fig.update_layout(height=380, margin=dict(l=0, r=0, t=0, b=0), xaxis=dict(visible=False), yaxis=dict(visible=False, scaleanchor="x"),
+                      plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
+    return fig
+
+
+with tab_replay:
+    i = st.slider("Frame", 1, len(frames), 1, format="%d") - 1
+    f, r = frames[i], results[i]
+    a, b = st.columns([2, 3])
+    with a:
+        st.plotly_chart(site_map(i), width="stretch")
+        t = f.telemetry
+        m = st.columns(3)
+        m[0].metric("Time", f.ts.strftime("%H:%M"))
+        m[1].metric("Altitude", f"{t.altitude_m:.0f} m")
+        m[2].metric("Battery", f"{t.battery_pct:.0f}%")
+        st.caption(f"Zone **{t.zone}** · lat {t.lat:.5f}, lon {t.lon:.5f} · heading {t.heading_deg:.0f}°")
+    with b:
+        st.markdown(f"#### 🎞️ Frame {f.frame_id}")
+        st.markdown(f"> {f.description}")
+        st.markdown("**Detections**")
+        if r.detections:
+            st.dataframe(pd.DataFrame([{"object": d.label, "category": d.category, "type": d.obj_type, "color": d.color,
+                                        "make": d.make, "action": d.action, "conf": d.confidence} for d in r.detections]),
+                         hide_index=True, width="stretch")
+        else:
+            st.caption("Nothing detected.")
+        st.markdown("**Agent log**")
+        for msg in r.logs or ["(no change)"]:
+            st.markdown(f"<div class='log-line'>{msg}</div>", unsafe_allow_html=True)
+        st.markdown("**Alerts raised on this frame**")
+        for al in r.alerts or []:
+            st.markdown(f"<div class='alert-card' style='--c:{SEV_COLOR[al.severity]}'><b style='color:{SEV_COLOR[al.severity]}'>"
+                        f"{al.severity}</b> {al.message}<div class='rec'>→ {al.recommendation}</div></div>", unsafe_allow_html=True)
+        if not r.alerts:
+            st.caption("None.")
+        so_far = [x for x in alerts if x.frame_id <= f.frame_id]
+        st.caption(f"Context so far: {len(so_far)} alerts, "
+                   f"{len({s for e in agent.tracker.entities.values() for s in [e.entity_id] if e.first_seen <= f.ts})} objects known.")
+
+# ---------------------------------------------------------------- index
+with tab_index:
+    st.caption("Every frame is stored in SQLite with telemetry, detections (one row per object) and an FTS5 full-text index.")
+    q1, q2, q3, q4 = st.columns(4)
+    obj = q1.text_input("Object (truck, person, Ford, van…)", "truck")
+    color = q2.selectbox("Color", ["", "blue", "white", "red", "black", "silver", "grey"])
+    zone = q3.selectbox("Zone", [""] + list(ZONES))
+    trange = q4.slider("Time", 0, 24, (0, 24), format="%d:00")
+    start, end = DAY + timedelta(hours=trange[0]), DAY + timedelta(hours=trange[1]) - timedelta(seconds=1)
+    rows = agent.index.query_detections(obj=obj or None, color=color or None, zone=zone or None, start=start, end=end)
+    st.markdown(f"**{len(rows)} detections**")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=320)
+    st.markdown("**Full-text search over frame descriptions**")
+    txt = st.text_input("Search", "gate")
+    if txt:
+        st.dataframe(pd.DataFrame(agent.index.query_frames(text=txt, start=start, end=end)), hide_index=True,
+                     width="stretch", height=260)
+    with st.expander("Raw frames table"):
+        st.dataframe(pd.DataFrame(agent.index.frames()), hide_index=True, width="stretch")
+
+# ---------------------------------------------------------------- Q&A
+with tab_ask:
+    st.caption("Ask follow-up questions. The agent answers from its entity memory, alert history and the frame index.")
+    examples = ["What objects were in the video?", "Show all truck events", "How many times did the blue Ford F150 enter?",
+                "Any alerts at night?", "What happened at 00:01?", "When was the person in black hoodie seen?",
+                "Where was the drone at 12:00?", "Summarize the day"]
+    cols = st.columns(4)
+    for k, ex in enumerate(examples):
+        if cols[k % 4].button(ex, width="stretch"):
+            st.session_state.setdefault("chat", []).append(("user", ex))
+            st.session_state["chat"].append(("assistant", agent.ask(ex).text))
+    if prompt := st.chat_input("Ask the security agent…"):
+        st.session_state.setdefault("chat", []).append(("user", prompt))
+        st.session_state["chat"].append(("assistant", agent.ask(prompt).text))
+    for role, msg in st.session_state.get("chat", [])[-20:]:
+        with st.chat_message(role):
+            st.markdown(msg)
+
+# ---------------------------------------------------------------- arch
+with tab_arch:
+    st.markdown("""
+```
+ Telemetry ─┐                                   ┌─> Rules engine ──> Alerts + recommendations
+            ├─> Ingest / time-sync ─> Analyzer ─┤
+ Frames ────┘    (per frame)          (text→    ├─> Entity tracker (re-ID, visits, dwell, flagged)
+                                      objects)  └─> SQLite index: frames · detections · events · alerts · FTS5
+                                                                   │
+                                     Summary + Q&A agent  <────────┘
+```
+- **Analyzer** turns a frame description into structured objects (type, color, make/model, action). It is a seam: swap in a VLM for real pixels.
+- **Entity tracker** gives the agent memory across the whole video. It knows the F150 at 17:40 is the same truck as at 08:15, and that tonight's hooded person was flagged at midnight.
+- **Rules** are small, ordered, declarative functions with per-entity cooldowns: intrusion, tampering, returning suspect, loitering, night presence, repeat vehicle, after-hours vehicle, low battery, altitude band.
+- **Index** is one row per frame plus one row per detected object, queryable by time, object, attribute, zone or full text.
+- **Scale path**: per-drone streams (Kafka/MQTT) feed stateless analyzer workers on GPUs and a shared entity store (Redis). Storage moves to Postgres/Timescale with pgvector for CLIP embeddings, raw frames go to object storage, and summaries roll up hierarchically (minute, hour, day) so LLM context stays bounded.
+""")

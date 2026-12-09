@@ -1,0 +1,250 @@
+"""SecurityAgent: orchestrates analyze -> track -> index -> rules -> logs/alerts, plus summary and Q&A."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from .analyzer import Analyzer, Detection
+from .index import FrameIndex
+from .rules import RULES, SEVERITY_ORDER, Rule, RuleContext
+from .simulator import ZONES, Frame
+from .tracker import EntityTracker
+
+VERBS = {
+    "entering": "entered via", "leaving": "leaving via", "parked": "parked at", "stopped": "stopped at",
+    "standing": "standing at", "walking": "walking near", "running": "running across", "climbing": "climbing",
+    "crouching": "crouching at", "loitering": "loitering at", "unloading": "unloading at", "opening": "opening",
+    "tampering": "tampering at", "seen": "spotted at", None: "spotted at",
+}
+
+
+PLURAL = {"vehicle": "Vehicles", "person": "People", "animal": "Animals"}
+
+
+@dataclass
+class Alert:
+    ts: datetime
+    frame_id: int
+    rule: str
+    severity: str
+    message: str
+    recommendation: str
+    entity_id: str | None
+    zone: str
+
+    def __str__(self) -> str:
+        return f"[{self.severity}] {self.message}"
+
+
+@dataclass
+class FrameResult:
+    frame: Frame
+    detections: list[Detection] = field(default_factory=list)
+    logs: list[str] = field(default_factory=list)
+    alerts: list[Alert] = field(default_factory=list)
+
+
+@dataclass
+class Answer:
+    text: str
+    rows: list[dict] = field(default_factory=list)
+    intent: str = ""
+
+
+class SecurityAgent:
+    def __init__(self, analyzer: Analyzer | None = None, rules: list[Rule] | None = None, db_path: str = ":memory:"):
+        self.analyzer = analyzer or Analyzer()
+        self.rules = rules if rules is not None else RULES
+        self.index = FrameIndex(db_path)
+        self.tracker = EntityTracker()
+        self.alerts: list[Alert] = []
+        self.logs: list[tuple[datetime, str]] = []
+        self.frames: list[Frame] = []
+        self._last_fired: dict[tuple, datetime] = {}
+
+    # ------------------------------------------------------------------ ingest
+    def process(self, frame: Frame) -> FrameResult:
+        res = FrameResult(frame)
+        self.frames.append(frame)
+        dets = self.analyzer.analyze(frame.description)
+        res.detections = dets
+        self.index.add_frame(frame, self.analyzer.name, len(dets))
+        zone, hhmm = frame.telemetry.zone, frame.ts.strftime("%H:%M")
+
+        for det in dets:
+            ent, is_new, prev = self.tracker.observe(det, frame.ts, frame.frame_id, zone)
+            self.index.add_detection(frame, det, ent.entity_id)
+            # log only meaningful changes: new object, action change, zone change, or re-appearance
+            changed = is_new or prev is None or prev.zone != zone or prev.action != det.action \
+                or frame.ts - prev.ts > timedelta(minutes=30)
+            if changed:
+                msg = f"{det.label} {VERBS.get(det.action) or str(det.action) + ' at'} {zone}, {hhmm}."
+                if det.category == "vehicle" and det.action == "entering" and ent.entries > 1:
+                    msg = msg[:-1] + f" (entry #{ent.entries} today)."
+                elif not is_new and prev and frame.ts - prev.ts > timedelta(hours=1):
+                    msg = msg[:-1] + f" (seen before at {ent.first_seen:%H:%M})."
+                res.logs.append(msg)
+                self.logs.append((frame.ts, msg))
+                self.index.add_event(frame.ts, frame.frame_id, ent.entity_id, "new" if is_new else "update", msg)
+            ctx = RuleContext(frame, det, ent, is_new, prev)
+            # rules are ordered by severity; once one fires for this detection, skip the rest (one alert per sighting)
+            for rule in self.rules:
+                if rule.kind == "detection" and self._eval(rule, ctx, ent.entity_id, res):
+                    break
+        ctx = RuleContext(frame)
+        for rule in self.rules:
+            if rule.kind == "frame":
+                self._eval(rule, ctx, None, res)
+        self.index.commit()
+        return res
+
+    def _eval(self, rule: Rule, ctx: RuleContext, entity_id: str | None, res: FrameResult) -> bool:
+        out = rule.fn(ctx)
+        if not out:
+            return False
+        key = (rule.name, entity_id or ctx.zone if rule.kind == "detection" else rule.name)
+        last = self._last_fired.get(key)
+        if last is not None and ctx.frame.ts - last < rule.cooldown:
+            return False
+        self._last_fired[key] = ctx.frame.ts
+        msg, rec = out
+        a = Alert(ctx.frame.ts, ctx.frame.frame_id, rule.name, rule.severity, msg, rec, entity_id, ctx.zone)
+        self.alerts.append(a)
+        res.alerts.append(a)
+        self.index.add_alert(a.ts, a.frame_id, a.rule, a.severity, entity_id, a.zone, msg, rec)
+        if ctx.entity is not None and rule.severity in ("CRITICAL", "HIGH"):
+            ctx.entity.flagged = True
+        return True
+
+    def run(self, frames: list[Frame]) -> list[FrameResult]:
+        return [self.process(f) for f in frames]
+
+    # ------------------------------------------------------------------ summary
+    def summary(self) -> str:
+        if not self.frames:
+            return "No frames processed yet."
+        ents = list(self.tracker.entities.values())
+        vehicles = [e for e in ents if e.category == "vehicle"]
+        people = [e for e in ents if e.category == "person"]
+        span = f"{self.frames[0].ts:%H:%M}-{self.frames[-1].ts:%H:%M}"
+        repeat = sorted((e for e in vehicles if e.visits >= 2), key=lambda e: -e.visits)[:2]
+        rep = "; ".join(f"{e.label} came {e.visits}x" for e in repeat)
+        worst = sorted(self.alerts, key=lambda a: (SEVERITY_ORDER[a.severity], a.ts))
+        crit = f"; top concern: {worst[0].message.lower()}" if worst else "; no alerts"
+        return (f"Between {span} the drone indexed {len(self.frames)} frames and tracked {len(vehicles)} vehicles and "
+                f"{len(people)} people{(' (' + rep + ')') if rep else ''}, raising {len(self.alerts)} alerts{crit}.")
+
+    # ------------------------------------------------------------------ Q&A
+    def ask(self, q: str) -> Answer:
+        ql = q.lower().strip()
+        day = self.frames[0].ts.replace(hour=0, minute=0) if self.frames else datetime(2026, 1, 1)
+
+        # time window
+        times = re.findall(r"\b(\d{1,2}):(\d{2})\b", ql)
+        win = None
+        if len(times) >= 2:
+            (h1, m1), (h2, m2) = times[:2]
+            win = (day + timedelta(hours=int(h1), minutes=int(m1)), day + timedelta(hours=int(h2), minutes=int(m2)))
+        elif len(times) == 1:
+            t = day + timedelta(hours=int(times[0][0]), minutes=int(times[0][1]))
+            win = (t - timedelta(minutes=5), t + timedelta(minutes=5))
+        elif "midnight" in ql:
+            win = (day, day + timedelta(minutes=30))
+        elif "night" in ql:
+            win = None  # handled below
+        elif "morning" in ql:
+            win = (day + timedelta(hours=6), day + timedelta(hours=12))
+        elif "afternoon" in ql:
+            win = (day + timedelta(hours=12), day + timedelta(hours=17))
+        elif "evening" in ql:
+            win = (day + timedelta(hours=17), day + timedelta(hours=22))
+
+        if re.search(r"\b(summar|what happened today|overview|tl;?dr)", ql) and not win:
+            return Answer(self.summary(), intent="summary")
+
+        if re.search(r"\balert|alarm|threat|suspicious|concern|risk", ql):
+            rows = [a for a in self.index.alerts()]
+            sev = next((s for s in SEVERITY_ORDER if s.lower() in ql), None)
+            if sev:
+                rows = [r for r in rows if r["severity"] == sev]
+            if win:
+                rows = [r for r in rows if win[0].isoformat(sep=" ") <= r["ts"] <= win[1].isoformat(sep=" ")]
+            if "night" in ql:
+                rows = [r for r in rows if r["ts"][11:13] >= "22" or r["ts"][11:13] < "05"]
+            if not rows:
+                return Answer("No matching alerts.", intent="alerts")
+            lines = [f"- {r['ts'][11:16]} [{r['severity']}] {r['message']}. Recommend: {r['recommendation']}" for r in rows]
+            return Answer(f"{len(rows)} alert(s):\n" + "\n".join(lines), rows, "alerts")
+
+        if re.search(r"\b(battery|altitude|drone|telemetry|where was)", ql):
+            rows = self.index.query_frames(*(win or (None, None)))
+            if not rows:
+                return Answer("No telemetry in that window.", intent="telemetry")
+            if win:
+                mid = win[0] + (win[1] - win[0]) / 2
+                r = min(rows, key=lambda r: abs(datetime.fromisoformat(r["ts"]) - mid))
+            else:
+                r = min(rows, key=lambda r: r["battery"])
+            label = "At" if win else "Lowest battery at"
+            return Answer(f"{label} {r['ts'][11:16]} the drone was over {r['zone']} at {r['altitude']:.0f} m, "
+                          f"battery {r['battery']:.0f}% ({r['lat']:.5f}, {r['lon']:.5f}).", rows, "telemetry")
+
+        ents = self.tracker.find(ql)
+        if re.search(r"how many times|how often|how many visits|enter(ed)? .*times|count", ql) and ents:
+            e = ents[0]
+            times_ = [s.ts.strftime("%H:%M") for s in e.sightings if s.action == "entering"]
+            return Answer(f"{e.label} entered {e.entries} time(s) today ({', '.join(times_) or 'no gate entry seen'}); "
+                          f"seen in {len(e.sightings)} frames across {', '.join(e.zones)}.", intent="count")
+        if re.search(r"^(when|where)", ql) and ents:
+            e = ents[0]
+            path = "; ".join(f"{s.ts:%H:%M} {s.zone} ({s.action or 'seen'})" for s in e.sightings)
+            return Answer(f"{e.label} sightings: {path}.", intent="entity")
+
+        if re.search(r"what (objects|things|did you see)|list (objects|everything)|which objects|objects (were|in)", ql):
+            ents_all = list(self.tracker.entities.values())
+            if win:
+                ents_all = [e for e in ents_all if any(win[0] <= s.ts <= win[1] for s in e.sightings)]
+            by: dict[str, list[str]] = {}
+            for e in ents_all:
+                n = len(e.sightings)
+                by.setdefault(e.category, []).append(f"{e.label} ({n} frame{'s' if n != 1 else ''})")
+            if not by:
+                return Answer("No objects detected in that window.", intent="objects")
+            return Answer("Objects seen:\n" + "\n".join(f"- {PLURAL[k]}: {', '.join(v)}" for k, v in by.items()),
+                          intent="objects")
+
+        # object / event query: "show all truck events", "people at the gate"
+        obj = None
+        for word in ["truck", "car", "van", "motorcycle", "dog", "person", "people", "vehicle", "ford", "toyota", "honda",
+                     "f150", "camry", "civic"]:
+            if re.search(rf"\b{word}s?\b", ql):
+                obj = word
+                break
+        zone = next((z for z in ZONES if z in ql), None)
+        color = next((c for c in ["blue", "white", "red", "black", "silver", "grey"] if c in ql.split()), None)
+        if obj or zone or win or ents:
+            category = "vehicle" if obj == "vehicle" else None
+            if ents and not obj:
+                rows = self.index.query_detections(entity_id=ents[0].entity_id,
+                                                   start=win[0] if win else None, end=win[1] if win else None)
+            else:
+                rows = self.index.query_detections(obj=None if category else obj, category=category, color=color, zone=zone,
+                                                   start=win[0] if win else None, end=win[1] if win else None)
+            if "night" in ql:
+                rows = [r for r in rows if r["ts"][11:13] >= "22" or r["ts"][11:13] < "05"]
+            if not rows:
+                return Answer("Nothing in the index matches that.", intent="index")
+            lines = [f"- {r['ts'][11:16]} frame {r['frame_id']}: {r['label']} {r['action'] or 'seen'} at {r['zone']}" for r in rows[:50]]
+            return Answer(f"{len(rows)} matching detection(s):\n" + "\n".join(lines), rows, "index")
+
+        # last resort: full-text search over frame descriptions
+        words = [w for w in re.findall(r"[a-z0-9]+", ql) if len(w) > 2 and w not in
+                 {"the", "and", "show", "what", "was", "were", "any", "all", "did", "there", "for", "with", "you", "see"}]
+        rows = self.index.query_frames(text=" ".join(words)) if words else []
+        if rows:
+            lines = [f"- {r['ts'][11:16]} frame {r['frame_id']} ({r['zone']}): {r['description']}" for r in rows[:30]]
+            return Answer(f"Full-text matches ({len(rows)}):\n" + "\n".join(lines), rows, "search")
+        return Answer("I couldn't answer that from the index. Try: 'show all truck events', 'alerts at night', "
+                      "'how many times did the blue Ford F150 enter', 'what objects were seen', 'what happened at 00:01'.",
+                      intent="fallback")
