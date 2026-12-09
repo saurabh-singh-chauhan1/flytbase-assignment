@@ -5,7 +5,9 @@ Read `docs/PROJECT_GUIDE.md` first. It has the problem, challenges, steps, layou
 
 ## Commands
 - Run: `streamlit run app.py`
-- Test: `python -m pytest -q` (24 tests, must stay green)
+- Test: `python -m pytest -q` (27 tests, must stay green)
+- Experiments: `python experiments/ablation_alert_noise.py`, `python experiments/vlm_consistency.py` (offline; results in `experiments/RESULTS.md`)
+- Report PDF: `bash docs/export_pdf.sh` (pandoc + Chrome)
 
 ## Rules
 - Never commit API keys. Gemini key lives in `.streamlit/secrets.toml` (gitignored) / Streamlit Cloud secrets as `GEMINI_API_KEY`.

@@ -1,0 +1,31 @@
+/* Print stylesheet for docs/REPORT.md -> PDF (see docs/export_pdf.sh) */
+@page {
+  size: A4;
+  margin: 16mm 15mm 16mm 15mm;
+  @bottom-right { content: counter(page) " / " counter(pages); font: 8.5pt system-ui, "Segoe UI", sans-serif; color: #888; }
+}
+html { font: 10pt/1.45 system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1d1d1f; }
+body { max-width: none; margin: 0; }
+
+h1 { font-size: 20pt; margin: 0 0 4pt; letter-spacing: -0.01em; }
+h1 + p { margin-top: 0; color: #555; }
+h2 { font-size: 13pt; margin: 16pt 0 5pt; padding-bottom: 3pt; border-bottom: 1px solid #d8d8dc;
+     break-after: avoid; }
+h3 { font-size: 11pt; margin: 10pt 0 4pt; break-after: avoid; }
+p, ul, ol { margin: 0 0 6pt; }
+li { margin: 0 0 2pt; }
+a { color: #0b5fbf; text-decoration: none; }
+strong { font-weight: 600; }
+
+code { font: 8.8pt/1.3 ui-monospace, Consolas, "Cascadia Mono", monospace; background: #f2f2f5;
+       padding: 0 2pt; border-radius: 2pt; }
+pre { background: #f2f2f5; padding: 6pt 8pt; border-radius: 3pt; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+table { width: 100%; border-collapse: collapse; margin: 4pt 0 9pt; font-size: 8.8pt; break-inside: auto; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+th, td { border: 1px solid #d8d8dc; padding: 3pt 5pt; text-align: left; vertical-align: top; }
+th { background: #f2f2f5; font-weight: 600; }
+
+blockquote { margin: 6pt 0; padding: 4pt 9pt; border-left: 3px solid #e0a800; background: #fff8e1; color: #5c4a00; }
+img { display: block; max-width: 100%; max-height: 105mm; margin: 6pt auto 8pt; break-inside: avoid; }

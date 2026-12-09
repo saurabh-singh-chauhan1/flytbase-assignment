@@ -5,3 +5,5 @@ __pycache__/
 private/
 # confidential assignment brief, wherever it lands
 *Assignment*Campus*.pdf
+# report PDF is hosted outside the (private) repo
+docs/Drone_Security_Analyst_Report.pdf

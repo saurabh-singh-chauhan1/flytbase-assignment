@@ -1,6 +1,8 @@
 # Drone Security Analyst Agent – Report
 
-Live app: https://flytbase-assignment-a5j6fczznjjsxsjidtoupb.streamlit.app/
+**Saurabh Singh** · Live app: https://flytbase-assignment-a5j6fczznjjsxsjidtoupb.streamlit.app/
+
+*If the app shows a "gone to sleep" screen, click the wake-up button. It is back in about 30 seconds.*
 
 ## Feature spec
 
@@ -47,18 +49,30 @@ Key decision: the rules stay deterministic code and are never delegated to the L
 | Q&A | Intent router + Gemini fallback | Exact for common questions, reasoning for open ones | Pure LLM (can invent facts) |
 | UI + hosting | Streamlit Community Cloud | Python-native, free, deploys from GitHub | React + FastAPI (more work) |
 
+## Problems and how I handled them
+
+| Problem | Why it is hard | What I did |
+| --- | --- | --- |
+| No real drone or dataset | Simulated data still has to tell a believable story | A hand-written 39-frame day with real incidents, a seeded generator for scale, a custom-frame input for live tests, and one real clip through Gemini |
+| "Person loitering at main gate, 00:01" | One frame cannot show loitering, because loitering is about time | Dwell time across consecutive sightings in the same zone (at least 3 min). The 00:01 frame raises "person at night", and loitering fires at 00:04 "since 00:01" |
+| One intruder across 5 frames gives 5 alerts | Alert fatigue makes operators ignore alerts | Per-entity cooldowns plus "most severe rule wins". Measured in Experiment C |
+| Single-frame rules miss repeat visitors | Needs memory across the whole video | The entity tracker re-identifies by signature and keeps visits, dwell and a "flagged" status |
+| Real video is noisy | A promo clip has interviews, B-roll and daytime shots | Prompt iteration (Experiment A) and a self-consistency check (Experiment B) |
+| LLM answers can invent facts | A security log must be exact | The router answers from SQL and memory first. Gemini gets only open questions, grounded on a bounded memory dump |
+| Gemini free tier returns HTTP 503 under load | The demo must not break | Retry with backoff, then fall back to lighter models. Without a key, the app uses cached output |
+
 ## Context and reasoning across the video
 
 - **Repeat visitors**: the F150 at 17:40 is logged as "entry #2 today", matched to the 08:15 entry. The Civic's 3rd entry raises a MEDIUM alert.
 - **Returning suspect**: the black-hoodie person tampered with the lock at 00:02. At 23:45 the agent raises "Previously flagged person is back (first seen 00:01)".
 - **Loitering** is measured from dwell time across frames (00:01 to 00:04 = 3 min).
-- **Noise control**: one alert per sighting and per-entity cooldowns. The curated day gives 9 alerts across 39 frames, with no daytime false positives.
+- **Noise control**: one alert per sighting and per-entity cooldowns. The curated day gives 9 alerts across 39 frames, with no daytime false positives (see Experiment C).
 - **Summary**: "Between 00:00-23:50 the drone indexed 39 frames and tracked 11 unique objects (5 people, 5 vehicles, 1 animal; repeat visits: Silver Honda Civic 3x, Blue Ford F150 2x), raising 9 alerts; top concern: person in black hoodie appears to be tampering with main gate lock, 00:02." It is built from the same memory as the dashboard, so its counts match the "Unique objects" metric.
-- **Follow-up questions**: the router covers objects, counts, time windows, alerts, entity history, telemetry and full text. Gemini handles the rest, grounded on memory capped at 250 lines.
+- **Follow-up questions**: the router covers objects, counts, time windows ("at 00:01", "between 20:00 and 21:00", "after 10 pm", "before 00:05"), alerts, entity history, telemetry and full text. A specific object in the question ("the person in the black hoodie") takes priority over a generic word ("person"). Gemini handles the rest, grounded on memory capped at 250 lines.
 
 ## Testing
 
-24 pytest tests pass in under 1 s.
+27 pytest tests pass in under 1 s.
 
 | Area | Example test | Checks |
 | --- | --- | --- |
@@ -69,13 +83,47 @@ Key decision: the rules stay deterministic code and are never delegated to the L
 | Noise | `test_cooldown_prevents_alert_spam` | No duplicates per rule and entity |
 | Index | `test_index_query_by_time/_by_object/_full_text` | Exact frame ids |
 | Q&A | `test_qa_show_truck_events`, `test_qa_count` | 8 truck events; F150 entered 2x |
+| Q&A time | `test_qa_after_and_before_time` | "after 10 pm" returns only 22:00 onwards, including the 23:45 suspect |
+| Q&A entity | `test_qa_specific_person_beats_generic_word` | "the person in the black hoodie" returns only that person; "blue vehicle" returns the F150, not the person in blue uniform |
 | Emergency | `test_custom_emergency_scenario` | Climb + 15% battery give intrusion + low battery |
 | Real video | `test_vlm_output_flows_through_pipeline` | VLM JSON reaches tracker, rules and index |
+| VLM check | `test_vlm_consistency_check_fixes_self_contradiction` | "Train passing" + action "stopped" gives no after-hours alert; the person is untouched |
 | Scale | `test_scale_random_day` | 2,000 frames; bounded entities |
 
 - **Dynamic inputs**: the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN` lines.
 - **Scale**: 20,000 frames in about 3.2 s on a laptop (0.16 ms/frame, median of 3 runs), with 36 entities and 1,917 alerts. Re-identification keeps the entity count flat as frames grow.
-- **Real video**: the first Gemini prompt also described interviews. A tightened prompt cut frames from 55 to 31 and alerts from 8 to 4. One of the 4 is a false positive: Gemini described a freight train as "passing" the gate but set its structured `action` to "stopped", so the after-hours vehicle rule fired. The rules trust the structured fields, so a next step is a consistency check between the description and the fields.
+- **Regression check**: before changing the Q&A router I compared its answers on six existing questions before and after the change. That caught one regression ("show the blue vehicle" started returning the person in blue uniform), which was fixed and is now a test.
+
+## Experiments: what I tried and measured
+
+Scripts for B and C are in `experiments/`. They run offline on cached data and print the tables below.
+
+**A. Gemini prompt iteration (real video).** The first prompt also described interview shots and B-roll from the promo clip. I tightened it to keep only aerial shots and to describe a returning subject with the same words, so re-ID can match them. Frames went from 55 to 31 and alerts from 8 to 4. Some B-roll still gets through: 3 of 31 frames are explicitly daytime shots. None of them raises an alert.
+
+**B. Catching the VLM contradicting itself.** One of those 4 alerts was a false positive. Gemini described a freight train as "passing through the main gate crossing" but set its structured `action` to "stopped", so the after-hours vehicle rule fired. The root cause was the response schema: its `action` enum had no word for "moving through the scene", so the model had to pick a static one. I made two fixes:
+1. I added `passing` to the schema enum, for future Gemini runs.
+2. A consistency check in the VLM analyzer: if the action is static but the description says the same object is moving, it uses `passing`. This also repairs output that is already cached.
+
+| Consistency check | Alerts on the real clip | Objects changed |
+| --- | --- | --- |
+| off | 4 | - |
+| on | 3 | 2 of 13 (both train frames) |
+
+Only the false "Train stopped near main gate after hours" alert disappears. The three person alerts stay.
+
+**C. Which noise control matters?** I switched off each control in turn.
+
+| Variant | Curated day: alerts (repeats) | 20,000-frame day: alerts | Distinct incidents (20k) |
+| --- | --- | --- | --- |
+| Full (cooldown + severity gate) | 9 (0) | 1,917 | 80 |
+| No cooldown | 12 (2) | 4,116 | 80 |
+| No severity gate | 9 (0) | 2,008 | 80 |
+| Neither | 12 (2) | 4,355 | 80 |
+
+- The cooldown does almost all the work: it halves alerts on the large day (4,116 to 1,917) and loses no incident.
+- The severity gate adds only about 5%, and nothing on the curated day.
+- Every variant kept all 9 curated-day incidents and raised no daytime security alert.
+- Even with both controls, the 20k day still produces 1,917 alerts for only 80 distinct incidents. An operator should see incidents, not alerts, so grouping alerts into incidents is the next step.
 
 ## Results
 
@@ -91,7 +139,17 @@ Key decision: the rules stay deterministic code and are never delegated to the L
 | 20:30 | WARNING | Altitude 135 m outside 20-120 m | Check ceiling/geofence |
 | 23:45 | HIGH | Previously flagged person is back | Treat as reconnaissance |
 
-- **Real video AI summary**: "A security drone spots and illuminates a trespasser by a campfire on the property's riverbank, guiding ground officers to the suspect." 31 frames indexed, 4 alerts.
+- **Real video AI summary**: "A security drone spots and illuminates a trespasser by a campfire on the property's riverbank, guiding ground officers to the suspect." 31 frames indexed, 3 alerts.
+
+**Real video: Gemini frame descriptions and the agent's output.** The clip is mapped to a wall-clock start of 23:58.
+
+| Clip time | Gemini description | Structured object | Agent output |
+| --- | --- | --- | --- |
+| 00:04 | "Aerial shot of person in white shirt standing near campfire on riverbank at night." | person, white shirt, standing | HIGH: person at perimeter road at night. Track with camera, escalate if approaching |
+| 00:21 | "Drone spotlight illuminating person in white shirt standing by the campfire." | person, white shirt, standing | Same entity, already flagged by the first alert, so no repeat alert |
+| 01:00 | "Freight train passing through the main gate crossing area." | train, **stopped** | Corrected to `passing`, so no alert (Experiment B) |
+| 01:15 | "Low angle view of person in grey shirt near warehouse building looking up at drone." | person, grey shirt, standing | CRITICAL: intrusion in restricted area. Call police, sound siren |
+| 01:23 | "Thermal aerial view showing green illumination on riverbank around person." | none returned | Text fallback finds a generic "person": a second entity and a second night alert for the same man (a re-ID limit) |
 - **Grounded LLM answer**: "Should I be worried about the person in the black hoodie?" got the reply "Yes... tamper with the main gate lock at 00:02 (frame 3)... returned at 23:45 (frame 37)... Recommendation: dispatch security."
 
 ## Scalability
@@ -120,9 +178,10 @@ Perception is the expensive part: the pipeline takes about 0.16 ms per frame, wh
 
 ## Limitations and next steps
 
-1. Re-ID: text attributes can merge two people in similar clothes. Next: plate OCR plus CLIP embeddings in pgvector.
-2. Zones on real video are guessed from pixels. Next: derive them from drone GPS and camera pose.
-3. Batch clip analysis. Next: a streaming loop that calls the VLM only on motion or new objects.
-4. Semantic search: "frames like this" via CLIP.
-5. Operator feedback on alerts to tune per-site thresholds.
-6. Actions: drone spotlight, speaker, follow; SMS or app push.
+1. Alerts vs incidents: 1,917 alerts collapse to 80 incidents on the 20k-frame day. Next: group alerts into incidents in the dashboard.
+2. Re-ID: text attributes can merge two people in similar clothes, and a detection with no attributes becomes a new entity (the thermal frame above). Next: plate OCR plus CLIP embeddings in pgvector.
+3. Zones on real video are guessed from pixels. Next: derive them from drone GPS and camera pose.
+4. Batch clip analysis. Next: a streaming loop that calls the VLM only on motion or new objects, and re-caching the demo clip with the fixed schema.
+5. Semantic search: "frames like this" via CLIP.
+6. Operator feedback on alerts to tune per-site thresholds.
+7. Actions: drone spotlight, speaker, follow; SMS or app push.
