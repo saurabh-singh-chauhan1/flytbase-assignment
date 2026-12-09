@@ -121,7 +121,8 @@ def test_qa_count(agent):
 
 def test_summary_is_one_sentence(agent):
     s = agent.summary()
-    assert s.count(". ") == 0 and s.endswith(".") and "alerts" in s
+    assert s.count(". ") == 0 and s.endswith(".") and "alert" in s
+    assert f"tracked {len(agent.tracker.entities)} unique objects" in s  # matches the dashboard count
 
 
 # --- dynamic / emergency inputs -------------------------------------------

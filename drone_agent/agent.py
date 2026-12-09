@@ -127,14 +127,22 @@ class SecurityAgent:
             return "No frames processed yet."
         ents = list(self.tracker.entities.values())
         vehicles = [e for e in ents if e.category == "vehicle"]
-        people = [e for e in ents if e.category == "person"]
         span = f"{self.frames[0].ts:%H:%M}-{self.frames[-1].ts:%H:%M}"
+        # breakdown covers every category, so it always adds up to the dashboard's "Unique objects" count
+        counts: dict[str, int] = {}
+        for e in ents:
+            counts[e.category] = counts.get(e.category, 0) + 1
+        nouns = {"vehicle": ("vehicle", "vehicles"), "person": ("person", "people"), "animal": ("animal", "animals")}
+        breakdown = ", ".join(f"{n} {nouns.get(c, (c, c + 's'))[n != 1]}" for c, n in counts.items())
         repeat = sorted((e for e in vehicles if e.visits >= 2), key=lambda e: -e.visits)[:2]
-        rep = "; ".join(f"{e.label} came {e.visits}x" for e in repeat)
+        rep = ("repeat visits: " + ", ".join(f"{e.label} {e.visits}x" for e in repeat)) if repeat else ""
+        detail = f" ({'; '.join(p for p in (breakdown, rep) if p)})" if ents else ""
         worst = sorted(self.alerts, key=lambda a: (SEVERITY_ORDER[a.severity], a.ts))
         crit = f"; top concern: {worst[0].message.lower()}" if worst else "; no alerts"
-        return (f"Between {span} the drone indexed {len(self.frames)} frames and tracked {len(vehicles)} vehicles and "
-                f"{len(people)} people{(' (' + rep + ')') if rep else ''}, raising {len(self.alerts)} alerts{crit}.")
+        def n_of(n: int, word: str) -> str:
+            return f"{n} {word}{'s' if n != 1 else ''}"
+        return (f"Between {span} the drone indexed {n_of(len(self.frames), 'frame')} and tracked "
+                f"{n_of(len(ents), 'unique object')}{detail}, raising {n_of(len(self.alerts), 'alert')}{crit}.")
 
     # ------------------------------------------------------------------ memory for LLM grounding
     def context(self, max_lines: int = 250) -> str:

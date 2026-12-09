@@ -46,7 +46,7 @@ Build a **Drone Security Analyst Agent**. A drone sits in a dock and monitors a 
 | 8 | VLM noise on real footage | A promo video has interviews and B-roll | The prompt was changed to keep only aerial shots and to describe a returning subject with the same words. Frames went from 55 to 31 and alerts from 8 to 4 |
 | 9 | Gemini overload (HTTP 503) | Free-tier capacity spikes | Retry with backoff, then fall back to `gemini-flash-latest` and `gemini-2.5-flash-lite` |
 | 10 | Follow-up Q&A without hallucination | A pure LLM can invent facts | An intent router answers from SQL and memory first. Gemini only gets open questions, grounded on a bounded memory dump |
-| 11 | Scalability story | They grade "how it would scale" | Measured 0.09 ms/frame (20,000 frames in 1.85 s), plus a fleet-scale plan (Kafka, Redis, Postgres/pgvector, hierarchical summaries) |
+| 11 | Scalability story | They grade "how it would scale" | Measured 0.16 ms/frame (20,000 frames in about 3.2 s on a laptop), plus a fleet-scale plan (Kafka, Redis, Postgres/pgvector, hierarchical summaries) |
 | 12 | Secrets in a public repo | The API key must never be committed | `st.secrets["GEMINI_API_KEY"]`, with `.streamlit/secrets.toml` gitignored. The app works without a key using cached output |
 
 ---
@@ -66,7 +66,7 @@ Build a **Drone Security Analyst Agent**. A drone sits in a dock and monitors a 
 11. **Dashboard** (`app.py`): Overview, Frame replay with site map, Index search, Ask the agent, How it works. Verified with screenshots.
 12. **Pushed to GitHub and deployed** on Streamlit Cloud.
 13. **Gemini integration** (`vlm.py`): video to JSON frames (response schema), `VLMAnalyzer`, grounded `llm_answer`, retry and fallback. Demo output cached in `data/demo_video.json`.
-14. **Report and video script** drafted (`docs/REPORT.md`).
+14. **Report and video script** drafted (`docs/REPORT.md`, `docs/VIDEO_SCRIPT.md`).
 
 ---
 
@@ -84,7 +84,7 @@ drone_agent/
   agent.py                 SecurityAgent: process(), summary(), ask(), context()
 tests/test_agent.py        24 behaviour tests
 data/demo_video.json       cached Gemini output for the demo clip
-docs/                      this guide, report, spec, architecture + screenshots
+docs/                      this guide, report, video script, spec, architecture + screenshots
 .streamlit/config.toml     dark theme
 .streamlit/secrets.toml.example
 private/                   assignment PDF (gitignored, confidential)
@@ -110,11 +110,12 @@ python -c "import json,os; from drone_agent.vlm import describe_video; v=describ
 
 ## 6. Remaining checklist (before 6 PM IST, 10 Dec)
 
-- [ ] Add `GEMINI_API_KEY` in Streamlit Cloud (App, then Settings, then Secrets), then reboot the app.
+- [x] Add `GEMINI_API_KEY` in Streamlit Cloud (App, then Settings, then Secrets), then reboot the app.
 - [ ] Open the live link in incognito. Check every tab and the "Real video" feed.
 - [ ] Optional: pick real drone patrol footage, re-cache `data/demo_video.json`, and push.
 - [ ] Rewrite **AI tool usage** in the report with your real first prompt, your decisions and your corrections.
-- [ ] Delete the video-script section from the report, then export it as PDF.
+- [x] Move the video script out of the report (now `docs/VIDEO_SCRIPT.md`).
+- [ ] Export the report as PDF.
 - [ ] Rehearse the script once, then record 5 min in the portal with voiceover (80% demo, 20% process).
 - [ ] Submit the 3 links: live app, PDF report, video.
 - [ ] Rotate the Gemini key after the review period. It was shared in chat.

@@ -53,12 +53,12 @@ Key decision: the rules stay deterministic code and are never delegated to the L
 - **Returning suspect**: the black-hoodie person tampered with the lock at 00:02. At 23:45 the agent raises "Previously flagged person is back (first seen 00:01)".
 - **Loitering** is measured from dwell time across frames (00:01 to 00:04 = 3 min).
 - **Noise control**: one alert per sighting and per-entity cooldowns. The curated day gives 9 alerts across 39 frames, with no daytime false positives.
-- **Summary**: "Between 00:00-23:50 the drone indexed 39 frames and tracked 5 vehicles and 5 people (Silver Honda Civic came 3x; Blue Ford F150 came 2x), raising 9 alerts; top concern: person in black hoodie appears to be tampering with main gate lock, 00:02."
+- **Summary**: "Between 00:00-23:50 the drone indexed 39 frames and tracked 11 unique objects (5 people, 5 vehicles, 1 animal; repeat visits: Silver Honda Civic 3x, Blue Ford F150 2x), raising 9 alerts; top concern: person in black hoodie appears to be tampering with main gate lock, 00:02." It is built from the same memory as the dashboard, so its counts match the "Unique objects" metric.
 - **Follow-up questions**: the router covers objects, counts, time windows, alerts, entity history, telemetry and full text. Gemini handles the rest, grounded on memory capped at 250 lines.
 
 ## Testing
 
-24 pytest tests pass in under 0.5 s.
+24 pytest tests pass in under 1 s.
 
 | Area | Example test | Checks |
 | --- | --- | --- |
@@ -74,8 +74,8 @@ Key decision: the rules stay deterministic code and are never delegated to the L
 | Scale | `test_scale_random_day` | 2,000 frames; bounded entities |
 
 - **Dynamic inputs**: the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN` lines.
-- **Scale**: 20,000 frames in 1.85 s (0.09 ms/frame), 36 entities, 2,031 alerts.
-- **Real video**: the first Gemini prompt also described interviews. A tightened prompt cut frames from 55 to 31 and alerts from 8 to 4.
+- **Scale**: 20,000 frames in about 3.2 s on a laptop (0.16 ms/frame, median of 3 runs), with 36 entities and 1,917 alerts. Re-identification keeps the entity count flat as frames grow.
+- **Real video**: the first Gemini prompt also described interviews. A tightened prompt cut frames from 55 to 31 and alerts from 8 to 4. One of the 4 is a false positive: Gemini described a freight train as "passing" the gate but set its structured `action` to "stopped", so the after-hours vehicle rule fired. The rules trust the structured fields, so a next step is a consistency check between the description and the fields.
 
 ## Results
 
@@ -96,7 +96,7 @@ Key decision: the rules stay deterministic code and are never delegated to the L
 
 ## Scalability
 
-Perception is the expensive part: the pipeline takes 0.09 ms per frame, while a VLM call takes seconds.
+Perception is the expensive part: the pipeline takes about 0.16 ms per frame, while a VLM call takes seconds.
 
 | Concern | Prototype | At fleet scale |
 | --- | --- | --- |
@@ -126,16 +126,3 @@ Perception is the expensive part: the pipeline takes 0.09 ms per frame, while a 
 4. Semantic search: "frames like this" via CLIP.
 5. Operator feedback on alerts to tune per-site thresholds.
 6. Actions: drone spotlight, speaker, follow; SMS or app push.
-
-## Video walkthrough script (5 min). Delete before exporting the PDF
-
-| Time | Show | Say |
-| --- | --- | --- |
-| 0:00–0:20 | Header + summary | What it does for an owner; summary comes from memory |
-| 0:20–1:10 | Alerts + event log | Midnight incident: night, tampering, loitering; recommendations |
-| 1:10–1:50 | Frame replay at 00:02, then 23:45 | Telemetry + map; agent remembers the suspect |
-| 1:50–2:20 | Index search (truck, "lock") | Query by time/object/zone/text |
-| 2:20–2:55 | Ask the agent | Router vs Gemini grounded answers |
-| 2:55–3:35 | Real video feed | AI summary, VLM frames, same rules on real footage |
-| 3:35–4:00 | Custom frames + Random 20k | Live emergency; 0.09 ms/frame; scale plan |
-| 4:00–5:00 | IDE/terminal, first prompt | Your process, corrections, testing |
