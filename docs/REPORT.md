@@ -167,14 +167,49 @@ Perception is the expensive part: the pipeline takes about 0.16 ms per frame, wh
 
 ## AI tool usage
 
-> REWRITE IN YOUR OWN WORDS. Graders weigh this heavily.
+**Tools.** I used Claude Code in two sessions:
+- a claude.ai Code session for the build, the Gemini integration and the first report draft
+- Claude Code in VS Code for verification, fixes, experiments and this report
 
-- **First prompt**: [paste it, plus what you worked out before prompting]
-- **Decisions I made**: Python + Streamlit (real tests, free hosting); Gemini for video; [video choice and why]
-- **What AI generated**: spec draft, simulator, analyzer, tracker, rules, index, Q&A router, dashboard, tests, Gemini integration (Claude Code). Gemini 2.5 Flash runs inside the product.
-- **Where I corrected it**: [e.g. tightened the Gemini prompt after it described interview shots]
-- **How I checked it**: 24 tests, dashboard screenshots, a 20k-frame scale run, a grounded Q&A spot-check
-- **New to me**: [e.g. FTS5, VLM structured output, Streamlit deploy]
+It wrote most of the code and documents: spec draft, simulator, analyzer, tracker, rules, index, Q&A router, dashboard, tests, Gemini integration and experiment scripts. Gemini 2.5 Flash runs inside the product, for video perception and open Q&A.
+
+**Before the first prompt.** ⟦FILL: what you worked out yourself before prompting: how you read the brief, what you decided the hard parts were, any sketch or plan.⟧
+
+**First prompt.** ⟦FILL: paste it word for word from the claude.ai session.⟧
+
+**How I directed the work.** I worked in small steps and asked for a summary or a check before any change.
+1. I had Claude read the project docs and summarise the state back to me before it changed anything. It asked before every push, because a push redeploys the live app.
+2. I had every number in the report regenerated from the code instead of copied from the draft. Three were stale:
+   - alerts on the 20k day were 1,917, not 2,031
+   - pipeline time was 0.16 ms/frame on my laptop, not 0.09
+   - the summary said "5 vehicles and 5 people" while the dashboard showed 11 unique objects
+
+   I decided the summary had to match the dashboard, so it was fixed in code, not just in the report.
+3. I had the build audited against the brief, line by line. The audit found two gaps a grader could hit:
+   - "after/before" time questions returned nothing
+   - "Should I be worried about the person in the black hoodie?" only worked through Gemini
+
+   Both are fixed and tested.
+4. Claude proposed two offline experiments, and I chose to run both (B and C). ⟦FILL (optional): why you wanted them.⟧
+
+**Where the AI was wrong, and how it was caught.**
+- *Gemini* labelled a passing train "stopped", which raised a false after-hours alert. It was spotted while checking the report's numbers, and the root cause turned out to be the schema, which had no "passing" action (Experiment B).
+- *Gemini*'s first video prompt also described interview shots. ⟦CONFIRM: did you spot this yourself?⟧ The prompt was tightened (Experiment A).
+- *Claude* introduced a regression in the Q&A router: "show the blue vehicle" returned the person in blue uniform. A before/after comparison on existing questions caught it, and it is now a test.
+- *Claude* drafted two wrong claims for this report:
+  - "5 of 31 daytime frames" (it is 3)
+  - "no repeat alert because of the cooldown" (it is because the person was already flagged)
+
+  Both were checked against the data and fixed before export.
+
+**How I checked it.**
+- 27 tests
+- a headless run of every dashboard feed and tab after each change
+- report numbers regenerated from code
+- experiment scripts anyone can re-run
+- ⟦CONFIRM: the live app clicked through in an incognito window⟧
+
+**New to me.** ⟦FILL: which tools were new to you (e.g. SQLite FTS5, VLM structured output, Streamlit deploy) and how you learned them.⟧
 
 ## Limitations and next steps
 

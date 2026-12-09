@@ -27,3 +27,9 @@ if command -v cygpath >/dev/null; then HTML_PATH="$(cygpath -m "$TMP_HTML")"; PD
   --print-to-pdf="$PDF_PATH" "file:///$HTML_PATH" 2>/dev/null
 
 echo "Wrote docs/$OUT"
+
+LEFT=$(grep -c "⟦" REPORT.md || true)
+if [ "$LEFT" -gt 0 ]; then
+  echo "WARNING: REPORT.md still has $LEFT ⟦...⟧ placeholder line(s). This PDF is a DRAFT; do not submit it:" >&2
+  grep -n "⟦" REPORT.md | cut -c1-110 >&2
+fi
