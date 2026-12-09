@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
@@ -39,7 +40,7 @@ FRAME_SCHEMA = {
                                 "color": {"type": "STRING"},
                                 "make": {"type": "STRING"},
                                 "outfit": {"type": "STRING"},
-                                "action": {"type": "STRING", "enum": ["entering", "leaving", "parked", "stopped", "standing", "walking",
+                                "action": {"type": "STRING", "enum": ["entering", "leaving", "passing", "parked", "stopped", "standing", "walking",
                                                                       "running", "climbing", "crouching", "loitering", "tampering", "seen"]},
                             },
                             "required": ["category", "type", "action"],
@@ -147,9 +148,33 @@ def _offset(t: str) -> int:
     return s
 
 
+# A static action contradicted by a motion verb in the same frame's description, e.g.
+# description "Freight train passing through the main gate" but action "stopped".
+_STATIC_ACTIONS = {"stopped", "parked", "standing", "loitering", "crouching"}
+_MOTION_RE = re.compile(r"\b(passing|crossing|driving|moving|riding|speeding|travell?ing)\b")
+
+
 class VLMAnalyzer(Analyzer):
-    """Uses the VLM's structured objects when a frame has them; falls back to the lexical parser."""
+    """Uses the VLM's structured objects when a frame has them; falls back to the lexical parser.
+
+    consistency_check: when the structured action says an object is static but the description says that
+    same object is moving, trust the description and use "passing". Corrections are kept in .corrections.
+    """
     name = "gemini-vlm+lexical"
+
+    def __init__(self, consistency_check: bool = True) -> None:
+        self.consistency_check = consistency_check
+        self.corrections: list[tuple[int, str, str, str]] = []  # (frame_id, type, old action, description)
+
+    def _checked_action(self, frame: Frame, o: dict, action: str | None) -> str | None:
+        if not (self.consistency_check and action in _STATIC_ACTIONS):
+            return action
+        desc = frame.description.lower()
+        subject = (o.get("type") or o.get("category") or "").lower()
+        if subject and subject in desc and _MOTION_RE.search(desc) and action not in desc:
+            self.corrections.append((frame.frame_id, subject, action, frame.description))
+            return "passing"
+        return action
 
     def analyze_frame(self, frame: Frame) -> list[Detection]:
         objs = frame.meta.get("objects")
@@ -161,7 +186,7 @@ class VLMAnalyzer(Analyzer):
             color = (o.get("color") or "").lower() or None
             if color in ("unknown", "n/a", "none"):
                 color = None
-            action = o.get("action") or None
+            action = self._checked_action(frame, o, o.get("action") or None)
             if cat == "person":
                 outfit = (o.get("outfit") or "").lower().strip() or None
                 if outfit in ("unknown", "n/a", "none"):

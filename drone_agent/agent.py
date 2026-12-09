@@ -15,11 +15,26 @@ VERBS = {
     "entering": "entered via", "leaving": "leaving via", "parked": "parked at", "stopped": "stopped at",
     "standing": "standing at", "walking": "walking near", "running": "running across", "climbing": "climbing",
     "crouching": "crouching at", "loitering": "loitering at", "unloading": "unloading at", "opening": "opening",
-    "tampering": "tampering at", "seen": "spotted at", None: "spotted at",
+    "tampering": "tampering at", "passing": "passing through", "seen": "spotted at", None: "spotted at",
 }
 
 
 PLURAL = {"vehicle": "Vehicles", "person": "People", "animal": "Animals"}
+
+_TIME_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b(\d{1,2}):(\d{2})\b")
+
+
+def _parse_times(text: str) -> list[tuple[int, int]]:
+    """Clock times in a question, in order: '23:00', '10 pm', '7:30am'. Returns (hour, minute) pairs."""
+    out = []
+    for h12, m12, ampm, h24, m24 in _TIME_RE.findall(text):
+        if ampm:
+            h = int(h12) % 12 + (12 if ampm == "pm" else 0)
+            if h12 and int(h12) <= 12:
+                out.append((h, int(m12 or 0)))
+        elif int(h24) < 24 and int(m24) < 60:
+            out.append((int(h24), int(m24)))
+    return out
 
 
 @dataclass
@@ -166,14 +181,20 @@ class SecurityAgent:
         day = self.frames[0].ts.replace(hour=0, minute=0) if self.frames else datetime(2026, 1, 1)
 
         # time window
-        times = re.findall(r"\b(\d{1,2}):(\d{2})\b", ql)
+        times = _parse_times(ql)
         win = None
         if len(times) >= 2:
             (h1, m1), (h2, m2) = times[:2]
-            win = (day + timedelta(hours=int(h1), minutes=int(m1)), day + timedelta(hours=int(h2), minutes=int(m2)))
+            win = (day + timedelta(hours=h1, minutes=m1), day + timedelta(hours=h2, minutes=m2))
         elif len(times) == 1:
-            t = day + timedelta(hours=int(times[0][0]), minutes=int(times[0][1]))
-            win = (t - timedelta(minutes=5), t + timedelta(minutes=5))
+            t = day + timedelta(hours=times[0][0], minutes=times[0][1])
+            first, last = (self.frames[0].ts, self.frames[-1].ts) if self.frames else (day, t)
+            if re.search(r"\b(after|since|from)\b", ql):
+                win = (t, max(last, t))
+            elif re.search(r"\b(before|until|till)\b", ql):
+                win = (min(first, t), t)
+            else:
+                win = (t - timedelta(minutes=5), t + timedelta(minutes=5))
         elif "midnight" in ql:
             win = (day, day + timedelta(minutes=30))
         elif "night" in ql:
@@ -250,7 +271,12 @@ class SecurityAgent:
         color = next((c for c in ["blue", "white", "red", "black", "silver", "grey"] if c in ql.split()), None)
         if obj or zone or win or ents:
             category = "vehicle" if obj == "vehicle" else None
-            if ents and not obj:
+            # a specific entity ("person in black hoodie") beats a generic word ("person") in the same
+            # question, but only an entity of that category ("blue vehicle" must not pick the blue-uniform person)
+            generic = {"person": "person", "people": "person", "vehicle": "vehicle"}.get(obj)
+            if generic:
+                ents = [e for e in ents if e.category == generic]
+            if ents and (not obj or generic):
                 rows = self.index.query_detections(entity_id=ents[0].entity_id,
                                                    start=win[0] if win else None, end=win[1] if win else None)
             else:

@@ -119,6 +119,22 @@ def test_qa_count(agent):
     assert "entered 2 time(s)" in agent.ask("How many times did the blue Ford F150 enter?").text
 
 
+def test_qa_after_and_before_time(agent):
+    after = agent.ask("What happened after 10 pm?")  # 12-hour clock, open-ended window
+    assert after.rows and all(r["ts"][11:16] >= "22:00" for r in after.rows)
+    assert any(r["ts"][11:16] == "23:45" for r in after.rows)  # the returning suspect
+    before = agent.ask("show events before 00:05")
+    assert before.rows and all(r["ts"][11:16] <= "00:05" for r in before.rows)
+    assert len(agent.ask("What happened at 00:01?").rows) == 5  # a bare time stays a +/-5 min window
+
+
+def test_qa_specific_person_beats_generic_word(agent):
+    ans = agent.ask("Should I be worried about the person in the black hoodie?")
+    assert ans.rows and {r["label"] for r in ans.rows} == {"Person in black hoodie"}
+    # ...but only within its category: "blue" also matches the person in blue uniform
+    assert {r["label"] for r in agent.ask("show the blue vehicle").rows} == {"Blue Ford F150"}
+
+
 def test_summary_is_one_sentence(agent):
     s = agent.summary()
     assert s.count(". ") == 0 and s.endswith(".") and "alert" in s
@@ -158,3 +174,23 @@ def test_vlm_output_flows_through_pipeline():
     assert any(x.rule == "intrusion" for x in a.alerts)
     assert a.index.query_detections(obj="truck")[0]["color"] == "white"
     assert "dark jacket" in a.context()
+
+
+def test_vlm_consistency_check_fixes_self_contradiction():
+    """Description says the train is passing, structured action says stopped: trust the description."""
+    from datetime import datetime
+    from drone_agent.vlm import VLMAnalyzer, video_to_frames
+    video = {"summary": "x", "frames": [
+        {"t": "00:01", "zone": "main gate", "description": "Freight train passing through the main gate crossing",
+         "objects": [{"category": "vehicle", "type": "train", "action": "stopped"}]},
+        {"t": "00:02", "zone": "main gate", "description": "Person in red jacket standing at main gate",
+         "objects": [{"category": "person", "type": "person", "outfit": "red jacket", "action": "standing"}]},
+    ]}
+    start = datetime(2026, 12, 9, 23, 58)
+    raw, checked = VLMAnalyzer(consistency_check=False), VLMAnalyzer()
+    a_raw, a_chk = SecurityAgent(analyzer=raw), SecurityAgent(analyzer=checked)
+    a_raw.run(video_to_frames(video, start)); a_chk.run(video_to_frames(video, start))
+    assert any(x.rule == "vehicle_after_hours" for x in a_raw.alerts)      # the false positive, without the check
+    assert not any(x.rule == "vehicle_after_hours" for x in a_chk.alerts)  # gone with the check
+    assert [c[1:3] for c in checked.corrections] == [("train", "stopped")]  # only the train; the person is untouched
+    assert any(x.rule == "night_person" for x in a_chk.alerts)
