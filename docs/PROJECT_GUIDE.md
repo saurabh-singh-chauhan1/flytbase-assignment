@@ -23,6 +23,7 @@ Build a **Drone Security Analyst Agent**. A drone sits in a dock and monitors a 
 **Bonus points:** a dashboard, a one-sentence AI video summary, and follow-up Q&A ("What objects were in the video?").
 
 **Submission (3 public links):**
+
 1. A live deployed app. A GitHub link does not count.
 2. A PDF report. It weighs as much as the build.
 3. A 5-minute video in your own voice, recorded in their portal. About 80% demo and 20% process, including your first prompt. A video without voiceover is rejected.
@@ -100,6 +101,7 @@ python -m pytest -q
 ```
 
 To re-cache a different demo video, run this from the repo root:
+
 ```bash
 python -c "import json,os; from drone_agent.vlm import describe_video; v=describe_video(os.environ['GEMINI_API_KEY'], youtube_url='https://www.youtube.com/watch?v=VIDEO_ID'); json.dump(v, open('data/demo_video.json','w'), indent=1); print(v['summary'])"
 ```
