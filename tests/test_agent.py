@@ -141,3 +141,19 @@ def test_scale_random_day():
     a.run(random_day(2000, seed=3))
     assert len(a.index.frames()) == 2000
     assert len(a.tracker.entities) < 200  # re-identification keeps entity count bounded
+
+
+# --- real-video (VLM) path, offline using cached Gemini output -----------
+def test_vlm_output_flows_through_pipeline():
+    from drone_agent.vlm import VLMAnalyzer, video_to_frames
+    video = {"summary": "x", "frames": [
+        {"t": "00:01", "zone": "back fence", "description": "Person in dark jacket climbing back fence",
+         "objects": [{"category": "person", "type": "person", "outfit": "dark jacket", "action": "climbing"}]},
+        {"t": "00:05", "zone": "parking lot", "description": "White pickup truck parked",
+         "objects": [{"category": "vehicle", "type": "pickup truck", "color": "white", "action": "parked"}]},
+    ]}
+    a = SecurityAgent(analyzer=VLMAnalyzer())
+    a.run(video_to_frames(video))
+    assert any(x.rule == "intrusion" for x in a.alerts)
+    assert a.index.query_detections(obj="truck")[0]["color"] == "white"
+    assert "dark jacket" in a.context()

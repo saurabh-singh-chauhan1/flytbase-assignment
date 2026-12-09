@@ -67,7 +67,8 @@ class SecurityAgent:
     def process(self, frame: Frame) -> FrameResult:
         res = FrameResult(frame)
         self.frames.append(frame)
-        dets = self.analyzer.analyze(frame.description)
+        dets = (self.analyzer.analyze_frame(frame) if hasattr(self.analyzer, "analyze_frame")
+                else self.analyzer.analyze(frame.description))
         res.detections = dets
         self.index.add_frame(frame, self.analyzer.name, len(dets))
         zone, hhmm = frame.telemetry.zone, frame.ts.strftime("%H:%M")
@@ -134,6 +135,22 @@ class SecurityAgent:
         crit = f"; top concern: {worst[0].message.lower()}" if worst else "; no alerts"
         return (f"Between {span} the drone indexed {len(self.frames)} frames and tracked {len(vehicles)} vehicles and "
                 f"{len(people)} people{(' (' + rep + ')') if rep else ''}, raising {len(self.alerts)} alerts{crit}.")
+
+    # ------------------------------------------------------------------ memory for LLM grounding
+    def context(self, max_lines: int = 250) -> str:
+        """Compact, bounded text view of everything the agent knows (for LLM Q&A)."""
+        out = [f"SUMMARY: {self.summary()}", "ENTITIES:"]
+        for e in self.tracker.entities.values():
+            path = ", ".join(f"{s.ts:%H:%M} {s.zone} {s.action or 'seen'}" for s in e.sightings[:12])
+            out.append(f"- {e.entity_id} {e.label} ({e.category}); entries={e.entries}; flagged={e.flagged}; sightings: {path}")
+        out.append("ALERTS:")
+        out += [f"- {a.ts:%H:%M} frame {a.frame_id} [{a.severity}] {a.message}" for a in self.alerts]
+        out.append("EVENT LOG:")
+        out += [f"- {m}" for _, m in self.logs]
+        out.append("FRAMES:")
+        out += [f"- frame {f.frame_id} {f.ts:%H:%M} {f.telemetry.zone} alt={f.telemetry.altitude_m:.0f}m "
+                f"batt={f.telemetry.battery_pct:.0f}%: {f.description}" for f in self.frames]
+        return "\n".join(out[:max_lines])
 
     # ------------------------------------------------------------------ Q&A
     def ask(self, q: str) -> Answer:

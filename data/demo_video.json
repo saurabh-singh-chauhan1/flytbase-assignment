@@ -1,0 +1,282 @@
+{
+ "summary": "A security drone spots and illuminates a trespasser by a campfire on the property's riverbank, guiding ground officers to the suspect.",
+ "frames": [
+  {
+   "t": "00:04",
+   "zone": "other",
+   "description": "Aerial shot of person in white shirt standing near campfire on riverbank at night.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "standing",
+     "outfit": "white shirt"
+    }
+   ]
+  },
+  {
+   "t": "00:06",
+   "zone": "other",
+   "description": "Aerial view of person in white shirt standing next to a campfire on the riverbank.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "standing",
+     "outfit": "white shirt"
+    }
+   ]
+  },
+  {
+   "t": "00:10",
+   "zone": "warehouse",
+   "description": "Night aerial view of warehouses and parking lots on the property.",
+   "objects": []
+  },
+  {
+   "t": "00:12",
+   "zone": "other",
+   "description": "Aerial night view of a river with a campfire glowing near a bridge.",
+   "objects": []
+  },
+  {
+   "t": "00:14",
+   "zone": "other",
+   "description": "Aerial view of person in white shirt standing by campfire and fishing gear.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "standing",
+     "outfit": "white shirt"
+    }
+   ]
+  },
+  {
+   "t": "00:21",
+   "zone": "other",
+   "description": "Drone spotlight illuminating person in white shirt standing by the campfire.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "standing",
+     "outfit": "white shirt"
+    }
+   ]
+  },
+  {
+   "t": "00:28",
+   "zone": "other",
+   "description": "Aerial view at night showing drone light shining on person in white shirt near river.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "standing",
+     "outfit": "white shirt"
+    }
+   ]
+  },
+  {
+   "t": "00:30",
+   "zone": "other",
+   "description": "Person in white shirt moving near campfire while illuminated by drone light.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "walking",
+     "outfit": "white shirt"
+    }
+   ]
+  },
+  {
+   "t": "00:39",
+   "zone": "other",
+   "description": "High-altitude aerial view of riverbank area at night under fog.",
+   "objects": []
+  },
+  {
+   "t": "00:45",
+   "zone": "other",
+   "description": "Aerial view of person in white shirt standing near campfire on riverbank.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "standing",
+     "outfit": "white shirt"
+    }
+   ]
+  },
+  {
+   "t": "00:51",
+   "zone": "parking lot",
+   "description": "Daytime aerial view of warehouse and large parking lot filled with vehicles.",
+   "objects": []
+  },
+  {
+   "t": "00:54",
+   "zone": "warehouse",
+   "description": "Daytime aerial view of warehouse rooftops.",
+   "objects": []
+  },
+  {
+   "t": "00:56",
+   "zone": "warehouse",
+   "description": "Aerial perspective looking down across long industrial warehouse roofs.",
+   "objects": []
+  },
+  {
+   "t": "01:00",
+   "zone": "main gate",
+   "description": "Freight train passing through the main gate crossing area.",
+   "objects": [
+    {
+     "category": "vehicle",
+     "type": "train",
+     "action": "stopped"
+    }
+   ]
+  },
+  {
+   "t": "01:01",
+   "zone": "main gate",
+   "description": "Close-up of train crossing the property gate.",
+   "objects": [
+    {
+     "category": "vehicle",
+     "type": "train",
+     "action": "stopped"
+    }
+   ]
+  },
+  {
+   "t": "01:15",
+   "zone": "warehouse",
+   "description": "Low angle view of person in grey shirt near warehouse building looking up at drone.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "standing",
+     "outfit": "grey shirt"
+    }
+   ]
+  },
+  {
+   "t": "01:23",
+   "zone": "other",
+   "description": "Thermal aerial view showing green illumination on riverbank around person.",
+   "objects": []
+  },
+  {
+   "t": "01:27",
+   "zone": "other",
+   "description": "Aerial shot of person in white shirt standing by campfire illuminated by drone spot.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "standing",
+     "outfit": "white shirt"
+    }
+   ]
+  },
+  {
+   "t": "01:30",
+   "zone": "other",
+   "description": "Drone spotlight sweeping across grassy riverbank at night.",
+   "objects": []
+  },
+  {
+   "t": "01:32",
+   "zone": "other",
+   "description": "Aerial view of property area illuminated by drone floodlight at night.",
+   "objects": []
+  },
+  {
+   "t": "01:38",
+   "zone": "parking lot",
+   "description": "Infrared aerial view of parking area filled with heavy trucks.",
+   "objects": []
+  },
+  {
+   "t": "01:40",
+   "zone": "parking lot",
+   "description": "Thermal imaging aerial view of industrial yard with trucks and equipment.",
+   "objects": []
+  },
+  {
+   "t": "01:44",
+   "zone": "other",
+   "description": "Night aerial view of riverbank with drone spotlight focused on campfire.",
+   "objects": []
+  },
+  {
+   "t": "01:50",
+   "zone": "other",
+   "description": "Aerial view of person in white shirt standing by riverbank illuminated by drone.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "standing",
+     "outfit": "white shirt"
+    }
+   ]
+  },
+  {
+   "t": "01:56",
+   "zone": "other",
+   "description": "Night aerial view of riverbank and bridge.",
+   "objects": []
+  },
+  {
+   "t": "02:00",
+   "zone": "parking lot",
+   "description": "Daytime aerial view of parking lot with multiple cars and trucks parked.",
+   "objects": []
+  },
+  {
+   "t": "02:03",
+   "zone": "parking lot",
+   "description": "Aerial overview of warehouse and vehicles parked in the lot.",
+   "objects": []
+  },
+  {
+   "t": "02:09",
+   "zone": "parking lot",
+   "description": "Aerial perspective over commercial fleet trucks parked in a large lot.",
+   "objects": []
+  },
+  {
+   "t": "02:13",
+   "zone": "parking lot",
+   "description": "Aerial view across parked vehicles towards city skyline in distance.",
+   "objects": []
+  },
+  {
+   "t": "02:35",
+   "zone": "warehouse",
+   "description": "Low angle view of person in grey shirt looking up at flying security drone.",
+   "objects": [
+    {
+     "category": "person",
+     "type": "person",
+     "action": "standing",
+     "outfit": "grey shirt"
+    }
+   ]
+  },
+  {
+   "t": "02:36",
+   "zone": "parking lot",
+   "description": "Wide aerial shot of warehouse, river loop, and parked car fleet.",
+   "objects": []
+  }
+ ],
+ "source": "https://www.youtube.com/watch?v=IoZ-hCSuxbU",
+ "model": "gemini-2.5-flash"
+}

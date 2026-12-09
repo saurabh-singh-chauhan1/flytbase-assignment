@@ -15,6 +15,13 @@ python -m pytest -q        # 23 tests
 3. Pick the repo and branch, set the main file to `app.py`, and click **Deploy**.
 4. Check that the app is public (Settings, then Sharing). Then open the URL in an incognito window.
 
+### Gemini (real video + reasoning Q&A)
+In Streamlit Cloud, open the app's **Settings**, then **Secrets**, and add:
+```toml
+GEMINI_API_KEY = "your-key"
+```
+Locally, put the same line in `.streamlit/secrets.toml`. That file is gitignored. The app works without a key. It then uses the cached Gemini output in `data/demo_video.json` and the rule-based Q&A.
+
 Alternative: create a Hugging Face Space with the Streamlit/Docker template, upload these files, and use `app.py` as the entry point.
 
 ## Layout
@@ -26,6 +33,8 @@ Alternative: create a Hugging Face Space with the Streamlit/Docker template, upl
 | `drone_agent/rules.py` | Ordered alert rules with cooldowns and recommendations |
 | `drone_agent/index.py` | SQLite tables frames, detections, events, alerts, plus FTS5 |
 | `drone_agent/agent.py` | Orchestration, logs, one-sentence summary, Q&A router |
+| `drone_agent/vlm.py` | Gemini video to structured frames (JSON schema), VLM analyzer, grounded LLM answers |
+| `data/demo_video.json` | Cached Gemini output for the demo clip |
 | `app.py` | Dashboard |
 | `tests/test_agent.py` | Behaviour tests |
 

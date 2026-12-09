@@ -11,6 +11,18 @@ import streamlit as st
 
 from drone_agent import SecurityAgent, parse_custom_frames, random_day, scripted_day
 from drone_agent.simulator import DAY, RESTRICTED_ZONES, ZONES
+from drone_agent.vlm import GeminiError, VLMAnalyzer, describe_video, llm_answer, video_to_frames
+import json
+from pathlib import Path
+
+DEMO_VIDEO = Path(__file__).parent / "data" / "demo_video.json"
+
+
+def gemini_key() -> str | None:
+    try:
+        return st.secrets.get("GEMINI_API_KEY") or None
+    except Exception:
+        return None
 
 st.set_page_config(page_title="Drone Security Analyst Agent", page_icon="🛸", layout="wide")
 
@@ -36,14 +48,19 @@ DEFAULT_CUSTOM = """# HH:MM | zone | frame description [| battery=NN | alt=NN]
 
 
 @st.cache_resource(show_spinner=False)
-def build(source: str, n: int, seed: int, custom: str) -> tuple[SecurityAgent, list, float]:
+def build(source: str, n: int, seed: int, custom: str, video_json: str = "", start_hhmm: str = "23:58") -> tuple[SecurityAgent, list, float]:
+    analyzer = None
     if source == "Scripted day (curated)":
         frames = scripted_day()
     elif source == "Random day (scale test)":
         frames = random_day(n, seed)
+    elif source == "Real video (Gemini VLM)":
+        h, m = map(int, start_hhmm.split(":"))
+        frames = video_to_frames(json.loads(video_json), DAY.replace(hour=h, minute=m))
+        analyzer = VLMAnalyzer()
     else:
         frames = parse_custom_frames(custom)
-    agent = SecurityAgent()
+    agent = SecurityAgent(analyzer=analyzer)
     t0 = time.perf_counter()
     results = agent.run(frames)
     return agent, results, time.perf_counter() - t0
@@ -53,8 +70,32 @@ def build(source: str, n: int, seed: int, custom: str) -> tuple[SecurityAgent, l
 with st.sidebar:
     st.markdown("## 🛸 Drone Security Agent")
     st.caption("Docked drone · fixed property · simulated feed")
-    source = st.radio("Feed", ["Scripted day (curated)", "Random day (scale test)", "Custom frames (your input)"])
-    n, seed, custom = 0, 0, ""
+    source = st.radio("Feed", ["Scripted day (curated)", "Real video (Gemini VLM)", "Random day (scale test)",
+                               "Custom frames (your input)"])
+    n, seed, custom, video_json, start_hhmm = 0, 0, "", "", "23:58"
+    if source == "Real video (Gemini VLM)":
+        if "video" not in st.session_state and DEMO_VIDEO.exists():
+            st.session_state["video"] = json.loads(DEMO_VIDEO.read_text())
+        st.caption("Gemini watches the clip and writes frame descriptions + objects; the agent does the rest.")
+        yt = st.text_input("YouTube URL", placeholder="https://www.youtube.com/watch?v=…")
+        up = st.file_uploader("…or upload a clip (<19 MB)", type=["mp4", "mov", "webm"])
+        start_hhmm = st.text_input("Wall-clock start of clip (HH:MM)", "23:58")
+        key = gemini_key() or st.text_input("Gemini API key", type="password")
+        if st.button("Analyse video with Gemini", type="primary", disabled=not (yt or up)):
+            if not key:
+                st.error("Add GEMINI_API_KEY in the app's secrets.")
+            else:
+                with st.spinner("Gemini is watching the video… (30-90 s)"):
+                    try:
+                        st.session_state["video"] = describe_video(
+                            key, youtube_url=yt or None, video_bytes=up.getvalue() if up else None,
+                            mime=up.type if up else "video/mp4")
+                    except GeminiError as e:
+                        st.error(str(e))
+        if "video" not in st.session_state:
+            st.info("Paste a YouTube link and click Analyse.")
+            st.stop()
+        video_json = json.dumps(st.session_state["video"])
     if source == "Random day (scale test)":
         n = st.slider("Frames", 100, 20000, 2000, step=100)
         seed = st.number_input("Seed", 0, 9999, 7)
@@ -64,7 +105,7 @@ with st.sidebar:
     st.caption("Pipeline: simulator → analyzer → entity tracker → rules → SQLite/FTS5 index → Q&A")
 
 try:
-    agent, results, elapsed = build(source, n, int(seed), custom)
+    agent, results, elapsed = build(source, n, int(seed), custom, video_json, start_hhmm)
 except ValueError as e:
     st.error(str(e))
     st.stop()
@@ -77,7 +118,12 @@ if not frames:
 
 # ---------------------------------------------------------------- header
 st.markdown("# Drone Security Analyst Agent")
-st.markdown(f"<div class='summary'>🧠 <b>Summary:</b> {agent.summary()}</div>", unsafe_allow_html=True)
+video = st.session_state.get("video") if source == "Real video (Gemini VLM)" else None
+if video:
+    st.markdown(f"<div class='summary'>🎥 <b>AI video summary ({video.get('model', 'Gemini')}):</b> {video['summary']}</div>",
+                unsafe_allow_html=True)
+    st.write("")
+st.markdown(f"<div class='summary'>🧠 <b>Agent summary:</b> {agent.summary()}</div>", unsafe_allow_html=True)
 st.write("")
 c = st.columns(6)
 c[0].metric("Frames indexed", f"{len(frames):,}")
@@ -151,6 +197,9 @@ def site_map(upto: int):
 
 
 with tab_replay:
+    if video and str(video.get("source", "")).startswith("http"):
+        with st.expander("Source video", expanded=False):
+            st.video(video["source"])
     i = st.slider("Frame", 1, len(frames), 1, format="%d") - 1
     f, r = frames[i], results[i]
     a, b = st.columns([2, 3])
@@ -165,6 +214,8 @@ with tab_replay:
     with b:
         st.markdown(f"#### 🎞️ Frame {f.frame_id}")
         st.markdown(f"> {f.description}")
+        if f.meta.get("t"):
+            st.caption(f"Video offset {f.meta['t']} · described by Gemini")
         st.markdown("**Detections**")
         if r.detections:
             st.dataframe(pd.DataFrame([{"object": d.label, "category": d.category, "type": d.obj_type, "color": d.color,
@@ -216,9 +267,19 @@ with tab_ask:
         if cols[k % 4].button(ex, width="stretch"):
             st.session_state.setdefault("chat", []).append(("user", ex))
             st.session_state["chat"].append(("assistant", agent.ask(ex).text))
+    key = gemini_key()
+    use_llm = st.toggle("Use Gemini reasoning for open questions", value=bool(key), disabled=not key,
+                        help="Rule-based router answers first; Gemini answers anything it can't, grounded on the agent's memory.")
     if prompt := st.chat_input("Ask the security agent…"):
         st.session_state.setdefault("chat", []).append(("user", prompt))
-        st.session_state["chat"].append(("assistant", agent.ask(prompt).text))
+        ans = agent.ask(prompt)
+        text = ans.text
+        if use_llm and key and (ans.intent in ("fallback", "search") or prompt.lower().startswith(("why", "should", "what should", "is ", "explain", "recommend"))):
+            try:
+                text = "🤖 " + llm_answer(key, prompt, agent.context())
+            except GeminiError as e:
+                text = f"{ans.text}\n\n_(Gemini unavailable: {e})_"
+        st.session_state["chat"].append(("assistant", text))
     for role, msg in st.session_state.get("chat", [])[-20:]:
         with st.chat_message(role):
             st.markdown(msg)
