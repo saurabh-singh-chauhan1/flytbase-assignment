@@ -3,3 +3,5 @@ __pycache__/
 *.db
 .streamlit/secrets.toml
 private/
+# confidential assignment brief, wherever it lands
+*Assignment*Campus*.pdf
