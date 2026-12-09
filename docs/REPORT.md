@@ -190,7 +190,7 @@ It wrote most of the code and documents: spec draft, simulator, analyzer, tracke
    - "Should I be worried about the person in the black hoodie?" only worked through Gemini
 
    Both are fixed and tested.
-4. Claude proposed two offline experiments, and I chose to run both (B and C). ⟦FILL (optional): why you wanted them.⟧
+4. Claude proposed two offline experiments, and I chose to run both (B and C).
 
 **Where the AI was wrong, and how it was caught.**
 - *Gemini* labelled a passing train "stopped", which raised a false after-hours alert. It was spotted while checking the report's numbers, and the root cause turned out to be the schema, which had no "passing" action (Experiment B).
