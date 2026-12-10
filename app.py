@@ -20,7 +20,33 @@ from drone_agent.simulator import (DAY, RESTRICTED_ZONES, SENSORS, ZONES, parse_
 from drone_agent.vlm import GeminiError, VLMAnalyzer, describe_video, llm_answer, video_to_frames
 from video_player import frame_items, player_html, youtube_id
 
-DEMO_VIDEO = Path(__file__).parent / "data" / "demo_video.json"
+DATA = Path(__file__).parent / "data"
+DEMO_VIDEO = DATA / "demo_video.json"   # the clip the experiments use
+DEFAULT_YT = "https://www.youtube.com/watch?v=SITydDEocp0"
+
+
+def cached_analysis(yt_id: str | None) -> dict | None:
+    """Gemini's analysis of a clip, if stored in the repo: data/videos/<id>.json, or the experiments' clip."""
+    if not yt_id:
+        return None
+    p = DATA / "videos" / f"{yt_id}.json"
+    if p.exists():
+        return json.loads(p.read_text(encoding="utf-8"))
+    demo = json.loads(DEMO_VIDEO.read_text(encoding="utf-8")) if DEMO_VIDEO.exists() else {}
+    return demo if youtube_id(demo.get("source", "")) == yt_id else None
+
+
+@st.cache_data(show_spinner=False, persist="disk")
+def gemini_once(url: str, _key: str) -> dict:
+    """The default clip, analysed once per server when it is not stored in the repo."""
+    return describe_video(_key, youtube_url=url)
+
+
+@st.cache_data(show_spinner=False)
+def yolo_boxes(yt_id: str | None) -> dict | None:
+    """YOLO + ByteTrack boxes computed offline by tools/yolo_boxes.py (data/yolo/<id>.json)."""
+    p = DATA / "yolo" / f"{yt_id}.json"
+    return json.loads(p.read_text(encoding="utf-8")) if yt_id and p.exists() else None
 
 
 def gemini_key() -> str | None:
@@ -233,10 +259,21 @@ with st.sidebar:
                                "Custom frames (your input)"])
     n, seed, custom, video_json, start_hhmm, drones, sensors_on = 0, 0, "", "", "23:58", 1, True
     if source == "Real video (Gemini VLM)":
-        if "video" not in st.session_state and DEMO_VIDEO.exists():
-            st.session_state["video"] = json.loads(DEMO_VIDEO.read_text())
+        if "video" not in st.session_state:
+            default = cached_analysis(youtube_id(DEFAULT_YT))
+            if default is None and gemini_key():
+                with st.spinner("Gemini is watching the default clip (first visit only, 30-90 s)…"):
+                    try:
+                        default = gemini_once(DEFAULT_YT, gemini_key())
+                    except GeminiError as e:
+                        st.warning(f"Gemini could not analyse the default clip ({e}); showing the stored clip instead.")
+            if default is None and DEMO_VIDEO.exists():
+                default = json.loads(DEMO_VIDEO.read_text(encoding="utf-8"))
+            if default is not None:
+                st.session_state["video"] = default
         st.caption("Gemini watches the clip and writes frame descriptions + objects; the agent does the rest.")
-        yt = st.text_input("YouTube URL", placeholder="https://www.youtube.com/watch?v=…")
+        yt = st.text_input("YouTube URL", DEFAULT_YT, help="The default clip has YOLO boxes ready. Paste another "
+                           "link and click Analyse to have Gemini watch it.")
         up = st.file_uploader("…or upload a clip (<19 MB)", type=["mp4", "mov", "webm"])
         start_hhmm = st.text_input("Wall-clock start of clip (HH:MM)", "23:58")
         key = gemini_key() or st.text_input("Gemini API key", type="password")
@@ -455,15 +492,16 @@ if video:
         yt_id = youtube_id(str(video.get("source", "")))
         vf = st.session_state.get("video_file")
         if yt_id or vf:
-            st.caption("Play the clip: the panel shows what the agent saw at that moment (Gemini's description, the objects, "
-                       "the agent log and any alert). Marks under the video are Gemini's frames; red ones raised an alert.")
-            html = player_html(frame_items(frames, results, SEV_COLOR), youtube=yt_id,
+            st.caption("Left: the clip with YOLO + ByteTrack boxes (run offline on this clip, drawn in step with playback). "
+                       "Right: what the agent saw at that moment: Gemini's description, the objects, the agent log and any "
+                       "alert. Marks under the video are Gemini's frames; coloured ones raised an alert.")
+            html = player_html(frame_items(frames, results, SEV_COLOR), youtube=yt_id, yolo=yolo_boxes(yt_id),
                                video_bytes=vf[0] if vf else None, mime=vf[1] if vf else "video/mp4")
             # st.iframe replaces components.html in newer Streamlit; the frame data is JSON-escaped and HTML-escaped in JS
             if hasattr(st, "iframe"):
-                st.iframe(html, height=440)
+                st.iframe(html, height=500)
             else:
-                components.html(html, height=440, scrolling=True)
+                components.html(html, height=500, scrolling=True)
         else:
             st.info("The source clip is not available in this session. Upload it again to play it here.")
 

@@ -420,3 +420,28 @@ def test_random_day_sensors_scale():
     assert len(a.sensor_events) == len(sensors) > 100
     assert all(e.verdict != "pending" for e in a.sensor_events)
     assert len(a.index.sensor_events()) == len(sensors)
+
+
+# --- video tab: YOLO boxes over the player ------------------------------------
+def test_player_embeds_yolo_boxes_safely():
+    from video_player import player_html, youtube_id
+    yolo = {"model": "yolo11s.pt", "tracker": "ByteTrack", "w": 1280, "h": 720, "fps": 10, "names": ["person"],
+            "frames": [[0.0, [[0, 1, 0.9, 0.1, 0.1, 0.2, 0.3]]]], "source": "</script><script>alert(1)</script>"}
+    html = player_html([], youtube="SITydDEocp0", yolo=yolo)
+    assert "</script><script>alert(1)" not in html and '"fps":10' in html
+    assert "Y = null" in player_html([], youtube="SITydDEocp0")   # no boxes: the bar says how to add them
+    assert youtube_id("https://www.youtube.com/watch?v=SITydDEocp0") == "SITydDEocp0"
+
+
+def test_stored_yolo_boxes_are_well_formed():
+    import json
+    from pathlib import Path
+    files = sorted((Path(__file__).resolve().parents[1] / "data" / "yolo").glob("*.json"))
+    assert files, "the default clip's YOLO boxes should be in data/yolo/"
+    for p in files:
+        y = json.loads(p.read_text(encoding="utf-8"))
+        times = [t for t, _ in y["frames"]]
+        assert times == sorted(times) and y["w"] > 0 and y["h"] > 0 and y["fps"] > 0
+        for _, boxes in y["frames"]:
+            for c, tid, conf, x1, y1, x2, y2 in boxes:
+                assert 0 <= c < len(y["names"]) and 0 < conf <= 1 and 0 <= x1 <= x2 <= 1 and 0 <= y1 <= y2 <= 1

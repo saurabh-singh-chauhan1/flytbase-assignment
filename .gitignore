@@ -7,3 +7,6 @@ private/
 *Assignment*Campus*.pdf
 # report PDF is hosted outside the (private) repo
 docs/Drone_Security_Analyst_Report.pdf
+
+# YOLO weights downloaded by tools/yolo_boxes.py
+*.pt

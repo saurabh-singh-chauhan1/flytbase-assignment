@@ -6,7 +6,7 @@ Watches a property through a docked drone. It ingests simulated telemetry and te
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
-python -m pytest -q        # 47 tests
+python -m pytest -q        # 49 tests
 ```
 
 ## Deploy (Streamlit Community Cloud, free)
@@ -28,6 +28,7 @@ python -m pytest -q        # 47 tests
 | `data/demo_video.json` | Cached Gemini output for the demo clip |
 | `app.py` | Dashboard |
 | `tests/test_agent.py` | Behaviour tests |
+| `tools/yolo_boxes.py` | Offline: YOLO11 + ByteTrack on a clip, boxes saved to `data/yolo/<id>.json` for the video overlay (`pip install ultralytics yt-dlp`) |
 | `experiments/` | Offline experiments (alert-noise ablation and incidents, VLM consistency + re-ID, text parser vs Gemini) and `RESULTS.md` |
 
 ## Custom frame format

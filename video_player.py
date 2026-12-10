@@ -1,6 +1,7 @@
-"""Synced player: the source clip plays on the left, and the panel on the right shows what the agent
-saw at that moment (Gemini's description, the objects, the agent log and any alert raised).
-Works with a YouTube link (YouTube IFrame API) or an uploaded clip (HTML5 video)."""
+"""Synced player: the clip plays on the left with YOLO + ByteTrack boxes drawn over it, and the panel on the
+right shows what the agent saw at that moment (Gemini's description, the objects, the agent log and any alert).
+Works with a YouTube link (YouTube IFrame API) or an uploaded clip (HTML5 video). YOLO boxes are computed
+offline by tools/yolo_boxes.py (the app never holds the pixels of a YouTube clip) and stored as JSON."""
 from __future__ import annotations
 
 import base64
@@ -32,50 +33,57 @@ def frame_items(frames, results, sev_color: dict) -> list[dict]:
 
 
 def player_html(items: list[dict], youtube: str | None = None, video_bytes: bytes | None = None,
-                mime: str = "video/mp4") -> str:
+                mime: str = "video/mp4", yolo: dict | None = None) -> str:
     src = {"yt": youtube}
     if not youtube and video_bytes:
         src["file"] = f"data:{mime};base64,{base64.b64encode(video_bytes).decode()}"
     data = json.dumps(items).replace("</", "<\\/")
-    return TEMPLATE.replace("__DATA__", data).replace("__SRC__", json.dumps(src))
+    boxes = json.dumps(yolo, separators=(",", ":")).replace("</", "<\\/") if yolo else "null"
+    return TEMPLATE.replace("__DATA__", data).replace("__SRC__", json.dumps(src)).replace("__YOLO__", boxes)
 
 
 TEMPLATE = r"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 *{box-sizing:border-box} body{margin:0;font-family:"Source Sans Pro",system-ui,"Segoe UI",sans-serif;color:#0F172A;background:transparent}
 .wrap{display:grid;grid-template-columns:minmax(300px,520px) 1fr;gap:16px;align-items:start}
-.stage{background:#0F172A;border-radius:12px;overflow:hidden;aspect-ratio:16/9;box-shadow:0 4px 14px rgba(15,23,42,.18)}
+.stage{position:relative;background:#0F172A;border-radius:12px;overflow:hidden;aspect-ratio:16/9;box-shadow:0 4px 14px rgba(15,23,42,.18)}
 .stage>div,.stage iframe,.stage video{width:100%;height:100%;display:block;border:0}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+.ybar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:6px 10px;background:#fff;border:1px solid #E2E8F0;border-radius:8px;font-size:13.5px;color:#1E293B}
+.ybar label{display:flex;gap:5px;align-items:center;font-weight:700;color:#1D4ED8;cursor:pointer}
+.ybar .k{color:#475569}.ybar b{color:#0F172A}
 .strip{position:relative;height:30px;margin-top:10px;background:#EAF0FB;border-radius:8px}
 .strip .tick{position:absolute;top:7px;width:9px;height:16px;margin-left:-4px;border-radius:3px;cursor:pointer;background:#94A3B8;opacity:.85}
 .strip .tick.alert{background:var(--c);height:20px;top:5px;opacity:1}
 .strip .tick.on{outline:2px solid #2563EB;outline-offset:1px}
 .strip .head{position:absolute;top:0;bottom:0;width:2px;background:#2563EB}
-.hint{font-size:12px;color:#64748B;margin-top:4px}
+.hint{font-size:13px;color:#334155;margin-top:4px}
 .panel{background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:12px 16px;min-height:300px;box-shadow:0 2px 8px rgba(15,23,42,.06)}
-.now{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;color:#475569}
+.now{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13.5px;color:#334155}
 .pill{background:#EEF4FF;color:#1D4ED8;border-radius:999px;padding:2px 10px;font-weight:600}
 .pill.live{background:#DCFCE7;color:#15803D}
 .desc{font-size:15px;margin:10px 0;padding-left:10px;border-left:3px solid #CBD5E1;color:#1E293B}
-.h{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#64748B;margin:10px 0 4px}
+.h{font-size:12.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#475569;margin:10px 0 4px}
 .chip{display:inline-block;border-radius:8px;padding:3px 9px;margin:0 6px 6px 0;font-size:13px;font-weight:600}
 .chip.person{background:#FFF1E6;color:#C2410C}.chip.vehicle{background:#E8F0FF;color:#1D4ED8}.chip.animal{background:#E7F8EE;color:#15803D}
 .chip small{font-weight:400;opacity:.8}
-.log{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;color:#334155}
+.log{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#0F172A}
 .al{border-left:4px solid var(--c);background:color-mix(in srgb,var(--c) 9%,#fff);border-radius:8px;padding:7px 10px;margin-bottom:6px;font-size:13.5px}
-.al b{color:var(--c)} .al .rec{color:#475569;font-size:12.5px;margin-top:2px}
-.none{color:#94A3B8;font-size:13px}
+.al b{color:var(--c)} .al .rec{color:#1E293B;font-size:13px;margin-top:2px}
+.none{color:#475569;font-size:13.5px}
 </style></head><body>
 <div class="wrap">
-  <div><div class="stage" id="stage"><div id="yt"></div></div>
+  <div><div class="stage" id="stage"><div id="yt"></div><canvas id="ov"></canvas></div>
+    <div class="ybar" id="ybar"></div>
     <div class="strip" id="strip"><div class="head" id="head"></div></div>
     <div class="hint" id="hint">One mark per Gemini frame, coloured if it raised an alert. Click a mark to jump there.</div></div>
   <div class="panel" id="panel"></div>
 </div>
 <script>
-const F = __DATA__, SRC = __SRC__;
+const F = __DATA__, SRC = __SRC__, Y = __YOLO__;
 const span = Math.max(10, (F.length ? F[F.length-1].sec : 0) + 5);
 // before the player is ready (or if it cannot load), clicking a mark still shows that frame in the panel
 let manual = null, ready = false, getT = () => manual || 0, seek = s => { manual = s; }, cur = -2;
+let started = () => false;  // boxes are drawn only once the video itself is showing (not the thumbnail)
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const strip = document.getElementById("strip"), head = document.getElementById("head"), panel = document.getElementById("panel");
 F.forEach((f, k) => {
@@ -111,14 +119,68 @@ function appOrigin() {
 if (SRC.yt) {
   window.onYouTubeIframeAPIReady = () => {
     const p = new YT.Player("yt", {videoId: SRC.yt, playerVars: {rel: 0, playsinline: 1, modestbranding: 1, origin: appOrigin()},
-      events: {onReady: () => { ready = true; getT = () => p.getCurrentTime(); seek = s => { p.seekTo(s, true); p.playVideo(); }; }}});
+      events: {onReady: () => { ready = true; getT = () => p.getCurrentTime(); seek = s => { p.seekTo(s, true); p.playVideo(); };
+        started = () => [1, 2, 3].includes(p.getPlayerState()) && p.getCurrentTime() > 0.05; }}});
     window._player = p;
   };
   const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s);
   setTimeout(() => { if (!ready) document.getElementById("hint").textContent = "The video player did not start here; click the marks to step through what the agent saw."; }, 15000);
 } else if (SRC.file) {
   const v = document.createElement("video"); v.src = SRC.file; v.controls = true; v.playsInline = true;
-  const st = document.getElementById("stage"); st.innerHTML = ""; st.appendChild(v);
+  document.getElementById("yt").replaceWith(v);
   getT = () => v.currentTime; seek = s => { v.currentTime = s; v.play(); };
+  started = () => v.currentTime > 0 || !v.paused;
 }
+
+// ---- YOLO + ByteTrack boxes over the video, nearest detector frame to the player's clock
+const ov = document.getElementById("ov"), ctx = ov.getContext("2d"), ybar = document.getElementById("ybar");
+const BOX = {person: "#F97316", bicycle: "#22C55E", car: "#38BDF8", motorcycle: "#A78BFA", bus: "#FACC15", truck: "#60A5FA", dog: "#22C55E"};
+const plural = (n, w) => n + " " + (n === 1 ? w : (w === "person" ? "people" : w.endsWith("s") ? w + "es" : w + "s"));
+let show = null, cum = [];
+if (Y && Y.frames && Y.frames.length) {
+  // tracks seen so far, per class, at each detector frame
+  const seen = {};
+  Y.frames.forEach(([t, bs]) => { bs.forEach(b => (seen[b[0]] = seen[b[0]] || new Set()).add(b[1])); cum.push(Object.fromEntries(Object.entries(seen).map(([c, s]) => [c, s.size]))); });
+  ybar.innerHTML = '<label><input type="checkbox" id="show" checked> YOLO boxes</label><span class="k">' + esc(String(Y.model).replace(".pt", "")) + ' + ' + esc(Y.tracker)
+    + ' · ' + Y.fps + ' fps</span><span id="ynow" class="k">Press play to see the detector\'s boxes.</span>';
+  show = document.getElementById("show");
+} else {
+  ybar.innerHTML = '<span class="k">No YOLO boxes for this clip yet. Run <code>python tools/yolo_boxes.py &lt;link or file&gt;</code> locally to add them.</span>';
+}
+function nearest(t) {
+  const fr = Y.frames; let lo = 0, hi = fr.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (fr[m][0] < t) lo = m + 1; else hi = m; }
+  if (lo > 0 && Math.abs(fr[lo - 1][0] - t) < Math.abs(fr[lo][0] - t)) lo--;
+  return Math.abs(fr[lo][0] - t) <= 1.5 / Y.fps ? lo : -1;
+}
+let lastNow = "";
+function draw() {
+  requestAnimationFrame(draw);
+  const dpr = window.devicePixelRatio || 1, r = ov.getBoundingClientRect();
+  if (ov.width !== Math.round(r.width * dpr) || ov.height !== Math.round(r.height * dpr)) { ov.width = Math.round(r.width * dpr); ov.height = Math.round(r.height * dpr); }
+  ctx.clearRect(0, 0, ov.width, ov.height);
+  if (!show || !started()) return;
+  const t = getT() || 0, k = nearest(t);
+  if (k < 0) return;
+  const boxes = Y.frames[k][1], counts = {};
+  boxes.forEach(b => counts[Y.names[b[0]]] = (counts[Y.names[b[0]]] || 0) + 1);
+  const so = cum[k], now = Object.entries(counts).map(([n, c]) => plural(c, n)).join(" · ") || "nothing";
+  const total = Object.entries(so).map(([c, n]) => plural(n, Y.names[c])).join(" · ");
+  const line = 'Now: <b>' + esc(now) + '</b> · track IDs so far: ' + esc(total || "none");
+  if (line !== lastNow) { document.getElementById("ynow").innerHTML = line; lastNow = line; }
+  if (!show.checked) return;
+  const W = ov.width, H = ov.height, ar = Y.w / Y.h;  // the video sits letterboxed inside the 16:9 stage
+  let vw = W, vh = W / ar; if (vh > H) { vh = H; vw = H * ar; }
+  const ox = (W - vw) / 2, oy = (H - vh) / 2, fs = Math.max(10, Math.round(11 * dpr));
+  ctx.lineWidth = Math.max(1.5, 2 * dpr); ctx.font = "600 " + fs + "px system-ui, sans-serif"; ctx.textBaseline = "top";
+  for (const [c, id, p, x1, y1, x2, y2] of boxes) {
+    const name = Y.names[c], col = BOX[name] || "#F8FAFC";
+    const x = ox + x1 * vw, y = oy + y1 * vh, w = (x2 - x1) * vw, h = (y2 - y1) * vh;
+    ctx.strokeStyle = col; ctx.strokeRect(x, y, w, h);
+    const tag = name + " #" + id + " " + Math.round(p * 100) + "%", tw = ctx.measureText(tag).width + 6;
+    const ty = y - fs - 4 < oy ? y : y - fs - 4;
+    ctx.fillStyle = col; ctx.fillRect(x, ty, tw, fs + 4); ctx.fillStyle = "#0F172A"; ctx.fillText(tag, x + 3, ty + 2);
+  }
+}
+requestAnimationFrame(draw);
 </script></body></html>"""
