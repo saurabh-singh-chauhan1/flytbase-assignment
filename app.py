@@ -125,13 +125,15 @@ if video:
     st.write("")
 st.markdown(f"<div class='summary'>🧠 <b>Agent summary:</b> {agent.summary()}</div>", unsafe_allow_html=True)
 st.write("")
-c = st.columns(6)
+incidents = agent.incidents()
+c = st.columns(7)
 c[0].metric("Frames indexed", f"{len(frames):,}")
 c[1].metric("Detections", f"{sum(len(r.detections) for r in results):,}")
 c[2].metric("Unique objects", len(agent.tracker.entities))
-c[3].metric("Alerts", len(alerts))
-c[4].metric("Critical", sum(a.severity == "CRITICAL" for a in alerts))
-c[5].metric("ms per frame", f"{elapsed * 1000 / len(frames):.2f}")
+c[3].metric("Alerts", f"{len(alerts):,}")
+c[4].metric("Incidents", f"{len(incidents):,}", help="Alerts about the same object (or the drone) less than 45 min apart form one incident.")
+c[5].metric("Critical", sum(a.severity == "CRITICAL" for a in alerts))
+c[6].metric("ms per frame", f"{elapsed * 1000 / len(frames):.2f}")
 
 tab_over, tab_replay, tab_index, tab_ask, tab_arch = st.tabs(
     ["📊 Overview", "▶️ Frame replay", "🗂️ Index search", "💬 Ask the agent", "🏗️ How it works"])
@@ -141,9 +143,29 @@ with tab_over:
     left, right = st.columns([3, 2])
     with left:
         st.subheader("Alerts")
+        view = st.radio("View", ["Incidents", "All alerts"], horizontal=True, label_visibility="collapsed",
+                        help="Incidents group alerts about the same object (or the drone) that are less than 45 min apart.")
         sev_filter = st.multiselect("Severity", list(SEV_COLOR), default=list(SEV_COLOR)[:4], label_visibility="collapsed")
-        shown = [a for a in alerts if a.severity in sev_filter]
-        if not shown:
+        if view == "Incidents":
+            inc_shown = [i for i in incidents if i.severity in sev_filter]
+            if not inc_shown:
+                st.info("No incidents at this severity.")
+            for i in inc_shown[:200]:
+                t, col = i.top, SEV_COLOR[i.severity]
+                span = f"{i.start:%H:%M}" + (f"-{i.end:%H:%M}" if i.end != i.start else "")
+                n = len(i.alerts)
+                follows = f" · follows {i.related}" if i.related else ""
+                st.markdown(
+                    f"<div class='alert-card' style='--c:{col}'>"
+                    f"<span class='t'>{i.incident_id} · {span} · {i.subject} · {n} alert{'s' if n != 1 else ''}{follows}</span><br>"
+                    f"<b style='color:{col}'>{i.severity}</b> {t.message}"
+                    f"<div class='rec'>→ {t.recommendation}</div></div>", unsafe_allow_html=True)
+                if n > 1:
+                    with st.expander(f"{n} alerts in {i.incident_id}"):
+                        for a in i.alerts:
+                            st.markdown(f"`{a.ts:%H:%M}` **{a.severity}** {a.message}")
+        shown = [a for a in alerts if a.severity in sev_filter] if view == "All alerts" else []
+        if view == "All alerts" and not shown:
             st.info("No alerts at this severity.")
         for a in shown[:200]:
             st.markdown(
@@ -261,7 +283,7 @@ with tab_ask:
     st.caption("Ask follow-up questions. The agent answers from its entity memory, alert history and the frame index.")
     examples = ["What objects were in the video?", "Show all truck events", "How many times did the blue Ford F150 enter?",
                 "Any alerts at night?", "What happened at 00:01?", "When was the person in black hoodie seen?",
-                "Where was the drone at 12:00?", "Summarize the day"]
+                "Where was the drone at 12:00?", "Show incidents"]
     cols = st.columns(4)
     for k, ex in enumerate(examples):
         if cols[k % 4].button(ex, width="stretch"):

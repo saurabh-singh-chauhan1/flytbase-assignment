@@ -194,3 +194,33 @@ def test_vlm_consistency_check_fixes_self_contradiction():
     assert not any(x.rule == "vehicle_after_hours" for x in a_chk.alerts)  # gone with the check
     assert [c[1:3] for c in checked.corrections] == [("train", "stopped")]  # only the train; the person is untouched
     assert any(x.rule == "night_person" for x in a_chk.alerts)
+
+
+# --- incidents and short-range re-ID ----------------------------------------
+def test_incidents_group_alerts_per_subject(agent):
+    incs = agent.incidents()
+    assert len(agent.alerts) == 9 and len(incs) == 7
+    first = incs[0]  # night person + tampering + loitering at the gate, 00:01-00:04
+    assert first.subject == "Person in black hoodie" and len(first.alerts) == 3 and first.severity == "CRITICAL"
+    back = next(i for i in incs if i.start.strftime("%H:%M") == "23:45")
+    assert back.related == first.incident_id  # the returning suspect links to the first incident
+    assert {i.subject for i in incs if i.entity_id is None} == {"Drone"}  # safety alerts grouped under the drone
+    assert "9 alerts in 7 incidents" in agent.summary()
+    # the grouping gap must exceed the default rule cooldown, or one ongoing situation splits into several incidents
+    from drone_agent.agent import INCIDENT_GAP
+    from drone_agent.rules import Rule
+    assert INCIDENT_GAP > Rule("x", "HIGH", "detection", lambda c: None).cooldown
+
+
+def test_attributeless_detection_joins_recent_entity_in_same_zone():
+    frames = parse_custom_frames("""
+    23:00 | perimeter road | Person in white shirt standing near the fence
+    23:01 | perimeter road | Person seen near the fence
+    23:30 | perimeter road | Person seen near the fence
+    """)
+    a = SecurityAgent()
+    a.run(frames)
+    labels = sorted(e.label for e in a.tracker.entities.values())
+    # 23:01 joins the white-shirt person (same zone, 1 min later); 23:30 is too late, so it stays anonymous
+    assert labels == ["Person", "Person in white shirt"]
+    assert sum(x.rule == "night_person" for x in a.alerts) == 2  # not 3: no duplicate alert at 23:01

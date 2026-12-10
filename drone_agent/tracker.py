@@ -8,6 +8,14 @@ from .analyzer import Detection
 
 SAME_VISIT_GAP = timedelta(minutes=45)
 DWELL_GAP = timedelta(minutes=5)
+ASSOC_GAP = timedelta(minutes=2)  # an attribute-less detection may join an entity seen this recently, same zone
+
+
+def _has_identity(det: Detection) -> bool:
+    """True if the detection carries attributes that re-identify it (outfit, colour, make or model)."""
+    if det.category == "person":
+        return bool(det.attributes.get("outfit"))
+    return bool(det.color or det.make or det.model)
 
 
 @dataclass
@@ -75,9 +83,24 @@ class EntityTracker:
         self.entities: dict[str, Entity] = {}
         self._by_sig: dict[str, str] = {}
 
+    def _recent_in_zone(self, det: Detection, ts: datetime, zone: str) -> str | None:
+        """Most recently seen entity of the same kind in the same zone, within ASSOC_GAP."""
+        best = None
+        for e in self.entities.values():
+            last = e.sightings[-1]
+            if (e.category == det.category and (det.category == "person" or e.obj_type == det.obj_type)
+                    and last.zone == zone and timedelta(0) <= ts - last.ts <= ASSOC_GAP
+                    and (best is None or last.ts > best.sightings[-1].ts)):
+                best = e
+        return best.entity_id if best else None
+
     def observe(self, det: Detection, ts: datetime, frame_id: int, zone: str) -> tuple[Entity, bool, Sighting | None]:
         """Returns (entity, is_new, previous_sighting)."""
         eid = self._by_sig.get(det.signature)
+        if eid is None and not _has_identity(det):
+            # e.g. a thermal frame that only says "person": attach it to whoever was just here, instead of
+            # inventing a second, anonymous person (and a second alert) for the same subject
+            eid = self._recent_in_zone(det, ts, zone)
         is_new = eid is None
         if is_new:
             eid = f"E{len(self.entities) + 1}"

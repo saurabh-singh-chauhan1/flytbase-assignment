@@ -9,7 +9,7 @@ from .analyzer import Analyzer, Detection
 from .index import FrameIndex
 from .rules import RULES, SEVERITY_ORDER, Rule, RuleContext
 from .simulator import ZONES, Frame
-from .tracker import EntityTracker
+from .tracker import SAME_VISIT_GAP, EntityTracker
 
 VERBS = {
     "entering": "entered via", "leaving": "leaving via", "parked": "parked at", "stopped": "stopped at",
@@ -60,6 +60,42 @@ class FrameResult:
     alerts: list[Alert] = field(default_factory=list)
 
 
+# Alerts on the same subject closer than this are one incident. It must exceed the rules' 30-min cooldown, or an
+# ongoing situation that re-fires after its cooldown opens a new incident. Same as the tracker's "same visit" gap.
+INCIDENT_GAP = SAME_VISIT_GAP
+
+
+@dataclass
+class Incident:
+    """What an operator acts on: consecutive alerts about one subject (an object, or the drone itself)."""
+    incident_id: str
+    subject: str
+    entity_id: str | None
+    alerts: list[Alert] = field(default_factory=list)
+    related: str | None = None  # earlier incident about the same subject, e.g. a returning suspect
+
+    @property
+    def start(self) -> datetime:
+        return self.alerts[0].ts
+
+    @property
+    def end(self) -> datetime:
+        return self.alerts[-1].ts
+
+    @property
+    def top(self) -> Alert:
+        """Most severe alert (earliest on ties): its message and recommendation lead the incident."""
+        return min(self.alerts, key=lambda a: (SEVERITY_ORDER[a.severity], a.ts))
+
+    @property
+    def severity(self) -> str:
+        return self.top.severity
+
+    @property
+    def zones(self) -> list[str]:
+        return sorted({a.zone for a in self.alerts})
+
+
 @dataclass
 class Answer:
     text: str
@@ -95,7 +131,9 @@ class SecurityAgent:
             changed = is_new or prev is None or prev.zone != zone or prev.action != det.action \
                 or frame.ts - prev.ts > timedelta(minutes=30)
             if changed:
-                msg = f"{det.label} {VERBS.get(det.action) or str(det.action) + ' at'} {zone}, {hhmm}."
+                msg = f"{ent.label} {VERBS.get(det.action) or str(det.action) + ' at'} {zone}, {hhmm}."
+                if det.label != ent.label:  # attribute-less detection attached to a recent entity by the tracker
+                    msg = msg[:-1] + f" (\"{det.label.lower()}\" matched to {ent.entity_id} by zone and time)."
                 if det.category == "vehicle" and det.action == "entering" and ent.entries > 1:
                     msg = msg[:-1] + f" (entry #{ent.entries} today)."
                 elif not is_new and prev and frame.ts - prev.ts > timedelta(hours=1):
@@ -136,6 +174,26 @@ class SecurityAgent:
     def run(self, frames: list[Frame]) -> list[FrameResult]:
         return [self.process(f) for f in frames]
 
+    # ------------------------------------------------------------------ incidents
+    def incidents(self, gap: timedelta = INCIDENT_GAP) -> list[Incident]:
+        """Group alerts into incidents: same subject, each alert within `gap` of the previous one.
+        Drone-safety alerts (no object) share the subject "Drone"."""
+        out: list[Incident] = []
+        open_: dict[str, Incident] = {}
+        last_of: dict[str, Incident] = {}
+        for a in sorted(self.alerts, key=lambda a: a.ts):
+            key = a.entity_id or "drone"
+            inc = open_.get(key)
+            if inc is None or a.ts - inc.end > gap:
+                ent = self.tracker.entities.get(a.entity_id) if a.entity_id else None
+                prior = last_of.get(key)
+                inc = Incident(f"INC{len(out) + 1}", ent.label if ent else "Drone", a.entity_id,
+                               related=prior.incident_id if prior else None)
+                out.append(inc)
+                open_[key] = last_of[key] = inc
+            inc.alerts.append(a)
+        return out
+
     # ------------------------------------------------------------------ summary
     def summary(self) -> str:
         if not self.frames:
@@ -156,8 +214,9 @@ class SecurityAgent:
         crit = f"; top concern: {worst[0].message.lower()}" if worst else "; no alerts"
         def n_of(n: int, word: str) -> str:
             return f"{n} {word}{'s' if n != 1 else ''}"
+        inc = f" in {n_of(len(self.incidents()), 'incident')}" if self.alerts else ""
         return (f"Between {span} the drone indexed {n_of(len(self.frames), 'frame')} and tracked "
-                f"{n_of(len(ents), 'unique object')}{detail}, raising {n_of(len(self.alerts), 'alert')}{crit}.")
+                f"{n_of(len(ents), 'unique object')}{detail}, raising {n_of(len(self.alerts), 'alert')}{inc}{crit}.")
 
     # ------------------------------------------------------------------ memory for LLM grounding
     def context(self, max_lines: int = 250) -> str:
@@ -208,6 +267,17 @@ class SecurityAgent:
 
         if re.search(r"\b(summar|what happened today|overview|tl;?dr)", ql) and not win:
             return Answer(self.summary(), intent="summary")
+
+        if re.search(r"\bincidents?\b", ql):
+            incs = self.incidents()
+            if win:
+                incs = [i for i in incs if i.end >= win[0] and i.start <= win[1]]
+            if not incs:
+                return Answer("No incidents.", intent="incidents")
+            lines = [f"- {i.incident_id} {i.start:%H:%M}-{i.end:%H:%M} [{i.severity}] {i.subject}: {i.top.message} "
+                     f"({len(i.alerts)} alert{'s' if len(i.alerts) != 1 else ''}"
+                     f"{', follows ' + i.related if i.related else ''}). Recommend: {i.top.recommendation}" for i in incs]
+            return Answer(f"{len(incs)} incident(s) from {len(self.alerts)} alerts:\n" + "\n".join(lines), intent="incidents")
 
         if re.search(r"\balert|alarm|threat|suspicious|concern|risk", ql):
             rows = [a for a in self.index.alerts()]
