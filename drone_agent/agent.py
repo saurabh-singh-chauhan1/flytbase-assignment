@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from .analyzer import Analyzer, Detection
 from .index import FrameIndex
-from .rules import RULES, SEVERITY_ORDER, Rule, RuleContext
+from .rules import SEVERITY_ORDER, Rule, RuleContext, SiteConfig, make_rules
 from .simulator import ZONES, Frame
 from .tracker import SAME_VISIT_GAP, EntityTracker
 
@@ -47,6 +47,8 @@ class Alert:
     recommendation: str
     entity_id: str | None
     zone: str
+    drone_id: str = "drone-1"
+    actions: tuple[str, ...] = ()  # drone / dispatch commands (simulated)
 
     def __str__(self) -> str:
         return f"[{self.severity}] {self.message}"
@@ -104,9 +106,11 @@ class Answer:
 
 
 class SecurityAgent:
-    def __init__(self, analyzer: Analyzer | None = None, rules: list[Rule] | None = None, db_path: str = ":memory:"):
+    def __init__(self, analyzer: Analyzer | None = None, rules: list[Rule] | None = None, db_path: str = ":memory:",
+                 config: SiteConfig | None = None):
         self.analyzer = analyzer or Analyzer()
-        self.rules = rules if rules is not None else RULES
+        self.config = config or SiteConfig()
+        self.rules = rules if rules is not None else make_rules(self.config)
         self.index = FrameIndex(db_path)
         self.tracker = EntityTracker()
         self.alerts: list[Alert] = []
@@ -122,18 +126,23 @@ class SecurityAgent:
                 else self.analyzer.analyze(frame.description))
         res.detections = dets
         self.index.add_frame(frame, self.analyzer.name, len(dets))
-        zone, hhmm = frame.telemetry.zone, frame.ts.strftime("%H:%M")
+        zone, hhmm, drone = frame.telemetry.zone, frame.ts.strftime("%H:%M"), frame.telemetry.drone_id
 
         for det in dets:
-            ent, is_new, prev = self.tracker.observe(det, frame.ts, frame.frame_id, zone)
+            ent, is_new, prev = self.tracker.observe(det, frame.ts, frame.frame_id, zone, drone)
+            note = self.tracker.note
             self.index.add_detection(frame, det, ent.entity_id)
             # log only meaningful changes: new object, action change, zone change, or re-appearance
             changed = is_new or prev is None or prev.zone != zone or prev.action != det.action \
                 or frame.ts - prev.ts > timedelta(minutes=30)
             if changed:
                 msg = f"{ent.label} {VERBS.get(det.action) or str(det.action) + ' at'} {zone}, {hhmm}."
-                if det.label != ent.label:  # attribute-less detection attached to a recent entity by the tracker
+                if det.label != ent.label and not note:  # attribute-less detection attached to a recent entity
                     msg = msg[:-1] + f" (\"{det.label.lower()}\" matched to {ent.entity_id} by zone and time)."
+                if note:
+                    msg = msg[:-1] + f" ({note})."
+                if prev is not None and prev.drone_id != drone:
+                    msg = msg[:-1] + f" (handed over from {prev.drone_id} to {drone})."
                 if det.category == "vehicle" and det.action == "entering" and ent.entries > 1:
                     msg = msg[:-1] + f" (entry #{ent.entries} today)."
                 elif not is_new and prev and frame.ts - prev.ts > timedelta(hours=1):
@@ -157,16 +166,19 @@ class SecurityAgent:
         out = rule.fn(ctx)
         if not out:
             return False
-        key = (rule.name, entity_id or ctx.zone if rule.kind == "detection" else rule.name)
+        # detection rules: one cooldown per object, whichever drone sees it; frame rules: one per drone
+        key = (rule.name, entity_id or ctx.zone) if rule.kind == "detection" else (rule.name, ctx.frame.telemetry.drone_id)
         last = self._last_fired.get(key)
         if last is not None and ctx.frame.ts - last < rule.cooldown:
             return False
         self._last_fired[key] = ctx.frame.ts
         msg, rec = out
-        a = Alert(ctx.frame.ts, ctx.frame.frame_id, rule.name, rule.severity, msg, rec, entity_id, ctx.zone)
+        a = Alert(ctx.frame.ts, ctx.frame.frame_id, rule.name, rule.severity, msg, rec, entity_id, ctx.zone,
+                  ctx.frame.telemetry.drone_id, rule.actions)
         self.alerts.append(a)
         res.alerts.append(a)
-        self.index.add_alert(a.ts, a.frame_id, a.rule, a.severity, entity_id, a.zone, msg, rec)
+        self.index.add_alert(a.ts, a.frame_id, a.rule, a.severity, entity_id, a.zone, msg, rec,
+                             a.drone_id, "; ".join(a.actions))
         if ctx.entity is not None and rule.severity in ("CRITICAL", "HIGH"):
             ctx.entity.flagged = True
         return True
@@ -175,19 +187,25 @@ class SecurityAgent:
         return [self.process(f) for f in frames]
 
     # ------------------------------------------------------------------ incidents
+    @property
+    def drones(self) -> list[str]:
+        return sorted({f.telemetry.drone_id for f in self.frames})
+
     def incidents(self, gap: timedelta = INCIDENT_GAP) -> list[Incident]:
         """Group alerts into incidents: same subject, each alert within `gap` of the previous one.
-        Drone-safety alerts (no object) share the subject "Drone"."""
+        An object seen by two drones is one subject. Drone-safety alerts (no object) group per drone."""
         out: list[Incident] = []
         open_: dict[str, Incident] = {}
         last_of: dict[str, Incident] = {}
+        multi = len(self.drones) > 1
         for a in sorted(self.alerts, key=lambda a: a.ts):
-            key = a.entity_id or "drone"
+            key = a.entity_id or f"drone:{a.drone_id}"
             inc = open_.get(key)
             if inc is None or a.ts - inc.end > gap:
                 ent = self.tracker.entities.get(a.entity_id) if a.entity_id else None
                 prior = last_of.get(key)
-                inc = Incident(f"INC{len(out) + 1}", ent.label if ent else "Drone", a.entity_id,
+                subject = ent.label if ent else (f"Drone {a.drone_id}" if multi else "Drone")
+                inc = Incident(f"INC{len(out) + 1}", subject, a.entity_id,
                                related=prior.incident_id if prior else None)
                 out.append(inc)
                 open_[key] = last_of[key] = inc
@@ -226,11 +244,11 @@ class SecurityAgent:
             path = ", ".join(f"{s.ts:%H:%M} {s.zone} {s.action or 'seen'}" for s in e.sightings[:12])
             out.append(f"- {e.entity_id} {e.label} ({e.category}); entries={e.entries}; flagged={e.flagged}; sightings: {path}")
         out.append("ALERTS:")
-        out += [f"- {a.ts:%H:%M} frame {a.frame_id} [{a.severity}] {a.message}" for a in self.alerts]
+        out += [f"- {a.ts:%H:%M} frame {a.frame_id} {a.drone_id} [{a.severity}] {a.message}" for a in self.alerts]
         out.append("EVENT LOG:")
         out += [f"- {m}" for _, m in self.logs]
         out.append("FRAMES:")
-        out += [f"- frame {f.frame_id} {f.ts:%H:%M} {f.telemetry.zone} alt={f.telemetry.altitude_m:.0f}m "
+        out += [f"- frame {f.frame_id} {f.ts:%H:%M} {f.telemetry.drone_id} {f.telemetry.zone} alt={f.telemetry.altitude_m:.0f}m "
                 f"batt={f.telemetry.battery_pct:.0f}%: {f.description}" for f in self.frames]
         return "\n".join(out[:max_lines])
 

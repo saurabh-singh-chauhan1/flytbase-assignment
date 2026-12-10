@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from drone_agent import SecurityAgent, parse_custom_frames, random_day, scripted_day
+from drone_agent.rules import SiteConfig
 from drone_agent.simulator import DAY, RESTRICTED_ZONES, ZONES
 from drone_agent.vlm import GeminiError, VLMAnalyzer, describe_video, llm_answer, video_to_frames
 import json
@@ -38,30 +39,33 @@ st.markdown("""
 .summary {background:linear-gradient(90deg,#1B2A4A,#161B26); padding:.9rem 1.1rem; border-radius:10px; font-size:1.02rem;}
 </style>""", unsafe_allow_html=True)
 
-DEFAULT_CUSTOM = """# HH:MM | zone | frame description [| battery=NN | alt=NN]
+DEFAULT_CUSTOM = """# HH:MM | zone | frame description [| battery=NN | alt=NN | drone=drone-2]
 21:58 | main gate | Grey Toyota Camry car stopped near main gate
 22:05 | main gate | Person in black hoodie standing near main gate
 22:07 | main gate | Person in black hoodie standing at main gate, looking at the lock
 22:09 | main gate | Person in black hoodie standing at main gate
 22:12 | back fence | Person in black hoodie climbing back fence | battery=18
 22:14 | warehouse | Person in black hoodie near warehouse side door | alt=150
+22:16 | perimeter road | Person in black hoodie running on perimeter road | drone=drone-2
 """
+TUNE = {"loitering": "Raise *Loitering minutes*", "repeat_vehicle": "Raise *Repeat-vehicle entries*"}
 
 
 @st.cache_resource(show_spinner=False)
-def build(source: str, n: int, seed: int, custom: str, video_json: str = "", start_hhmm: str = "23:58") -> tuple[SecurityAgent, list, float]:
+def build(source: str, n: int, seed: int, custom: str, video_json: str = "", start_hhmm: str = "23:58",
+          drones: int = 1, cfg: SiteConfig = SiteConfig()) -> tuple[SecurityAgent, list, float]:
     analyzer = None
     if source == "Scripted day (curated)":
         frames = scripted_day()
     elif source == "Random day (scale test)":
-        frames = random_day(n, seed)
+        frames = random_day(n, seed, drones=drones)
     elif source == "Real video (Gemini VLM)":
         h, m = map(int, start_hhmm.split(":"))
         frames = video_to_frames(json.loads(video_json), DAY.replace(hour=h, minute=m))
         analyzer = VLMAnalyzer()
     else:
         frames = parse_custom_frames(custom)
-    agent = SecurityAgent(analyzer=analyzer)
+    agent = SecurityAgent(analyzer=analyzer, config=cfg)
     t0 = time.perf_counter()
     results = agent.run(frames)
     return agent, results, time.perf_counter() - t0
@@ -73,7 +77,7 @@ with st.sidebar:
     st.caption("Docked drone · fixed property · simulated feed")
     source = st.radio("Feed", ["Scripted day (curated)", "Real video (Gemini VLM)", "Random day (scale test)",
                                "Custom frames (your input)"])
-    n, seed, custom, video_json, start_hhmm = 0, 0, "", "", "23:58"
+    n, seed, custom, video_json, start_hhmm, drones = 0, 0, "", "", "23:58", 1
     if source == "Real video (Gemini VLM)":
         if "video" not in st.session_state and DEMO_VIDEO.exists():
             st.session_state["video"] = json.loads(DEMO_VIDEO.read_text())
@@ -100,19 +104,35 @@ with st.sidebar:
     if source == "Random day (scale test)":
         n = st.slider("Frames", 100, 20000, 2000, step=100)
         seed = st.number_input("Seed", 0, 9999, 7)
+        drones = st.slider("Drones", 1, 3, 1, help="Frames alternate between drones; each has its own battery.")
     if source == "Custom frames (your input)":
         custom = st.text_area("Frames", DEFAULT_CUSTOM, height=260)
+    with st.expander("Site thresholds"):
+        st.caption("Per-site config. Tune it after marking false alarms in the Incidents view.")
+        cfg = SiteConfig(loiter_min=st.slider("Loitering minutes", 1, 15, 3),
+                         repeat_visits=st.slider("Repeat-vehicle entries", 2, 6, 3),
+                         cooldown_scale=st.slider("Cooldown scale", 0.5, 3.0, 1.0, 0.25,
+                                                  help="Multiplies every rule's cooldown."))
     st.divider()
     st.caption("Pipeline: simulator → analyzer → entity tracker → rules → SQLite/FTS5 index → Q&A")
 
 try:
-    agent, results, elapsed = build(source, n, int(seed), custom, video_json, start_hhmm)
+    agent, results, elapsed = build(source, n, int(seed), custom, video_json, start_hhmm, drones, cfg)
 except ValueError as e:
     st.error(str(e))
     st.stop()
 
 frames = agent.frames
 alerts = agent.alerts
+multi = len(agent.drones) > 1
+
+
+def drone_tag(a) -> str:
+    return f" · {a.drone_id}" if multi else ""
+
+
+def actions_html(a) -> str:
+    return f"<div class='rec'>🛸 drone (simulated): {esc(' · '.join(a.actions))}</div>" if a.actions else ""
 if not frames:
     st.warning("No frames to process.")
     st.stop()
@@ -160,20 +180,38 @@ with tab_over:
                     f"<div class='alert-card' style='--c:{col}'>"
                     f"<span class='t'>{i.incident_id} · {span} · {esc(i.subject)} · {n} alert{'s' if n != 1 else ''}{follows}</span><br>"
                     f"<b style='color:{col}'>{i.severity}</b> {esc(t.message)}"
-                    f"<div class='rec'>→ {esc(t.recommendation)}</div></div>", unsafe_allow_html=True)
+                    f"<div class='rec'>→ {esc(t.recommendation)}</div>{actions_html(t)}</div>", unsafe_allow_html=True)
                 if n > 1:
                     with st.expander(f"{n} alerts in {i.incident_id}"):
                         for a in i.alerts:
                             st.markdown(f"`{a.ts:%H:%M}` **{a.severity}** {a.message}")
+            if incidents:
+                with st.expander("Operator feedback: mark false alarms to tune this site"):
+                    fb = st.session_state.setdefault(f"feedback:{source}", {})
+                    table = pd.DataFrame([{"incident": i.incident_id, "subject": i.subject, "rule": i.top.rule,
+                                           "severity": i.severity, "verdict": fb.get(i.incident_id, "unreviewed")}
+                                          for i in incidents[:100]])
+                    edited = st.data_editor(
+                        table, hide_index=True, width="stretch", key=f"editor:{source}",
+                        disabled=["incident", "subject", "rule", "severity"],
+                        column_config={"verdict": st.column_config.SelectboxColumn(
+                            "verdict", options=["unreviewed", "confirmed", "false alarm"], required=True)})
+                    fb.update(dict(zip(edited["incident"], edited["verdict"])))
+                    fa = edited.loc[edited["verdict"] == "false alarm", "rule"].value_counts()
+                    for rule, k in fa.items():
+                        st.markdown(f"- **{rule}**: {k} false alarm{'s' if k != 1 else ''}. "
+                                    f"{TUNE.get(rule, 'Raise *Cooldown scale*')} in *Site thresholds* (sidebar).")
+                    if fa.empty:
+                        st.caption("Feedback is kept for this session. False alarms are counted per rule, with the threshold to change.")
         shown = [a for a in alerts if a.severity in sev_filter] if view == "All alerts" else []
         if view == "All alerts" and not shown:
             st.info("No alerts at this severity.")
         for a in shown[:200]:
             st.markdown(
                 f"<div class='alert-card' style='--c:{SEV_COLOR[a.severity]}'>"
-                f"<span class='t'>{a.ts:%H:%M} · frame {a.frame_id} · {a.rule}</span><br>"
+                f"<span class='t'>{a.ts:%H:%M} · frame {a.frame_id}{drone_tag(a)} · {a.rule}</span><br>"
                 f"<b style='color:{SEV_COLOR[a.severity]}'>{a.severity}</b> {esc(a.message)}"
-                f"<div class='rec'>→ {esc(a.recommendation)}</div></div>", unsafe_allow_html=True)
+                f"<div class='rec'>→ {esc(a.recommendation)}</div>{actions_html(a)}</div>", unsafe_allow_html=True)
     with right:
         st.subheader("Event log")
         box = st.container(height=520)
@@ -208,12 +246,13 @@ def site_map(upto: int):
         fig.add_trace(go.Scatter(x=[x], y=[y], mode="markers+text", text=[z], textposition="top center",
                                  marker=dict(size=26, color="#FF4B4B" if z in RESTRICTED_ZONES else "#2A3346",
                                              opacity=.45, symbol="square"), showlegend=False, hoverinfo="text"))
-    path = frames[max(0, upto - 15):upto + 1]
+    me = frames[upto].telemetry.drone_id
+    path = [f for f in frames[max(0, upto - 30):upto + 1] if f.telemetry.drone_id == me][-15:]
     fig.add_trace(go.Scatter(x=[f.telemetry.x for f in path], y=[f.telemetry.y for f in path], mode="lines",
                              line=dict(color="#4F8CFF", width=2, dash="dot"), showlegend=False, hoverinfo="skip"))
     cur = frames[upto].telemetry
     fig.add_trace(go.Scatter(x=[cur.x], y=[cur.y], mode="markers", marker=dict(size=16, color="#4F8CFF", symbol="diamond"),
-                             showlegend=False, hovertext=f"drone · {cur.altitude_m:.0f} m · {cur.battery_pct:.0f}%"))
+                             showlegend=False, hovertext=f"{cur.drone_id} · {cur.altitude_m:.0f} m · {cur.battery_pct:.0f}%"))
     fig.update_layout(height=380, margin=dict(l=0, r=0, t=0, b=0), xaxis=dict(visible=False), yaxis=dict(visible=False, scaleanchor="x"),
                       plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
     return fig
@@ -233,7 +272,7 @@ with tab_replay:
         m[0].metric("Time", f.ts.strftime("%H:%M"))
         m[1].metric("Altitude", f"{t.altitude_m:.0f} m")
         m[2].metric("Battery", f"{t.battery_pct:.0f}%")
-        st.caption(f"Zone **{t.zone}** · lat {t.lat:.5f}, lon {t.lon:.5f} · heading {t.heading_deg:.0f}°")
+        st.caption(f"**{t.drone_id}** · zone **{t.zone}** · lat {t.lat:.5f}, lon {t.lon:.5f} · heading {t.heading_deg:.0f}°")
     with b:
         st.markdown(f"#### 🎞️ Frame {f.frame_id}")
         st.markdown(f"> {f.description}")
@@ -252,7 +291,8 @@ with tab_replay:
         st.markdown("**Alerts raised on this frame**")
         for al in r.alerts or []:
             st.markdown(f"<div class='alert-card' style='--c:{SEV_COLOR[al.severity]}'><b style='color:{SEV_COLOR[al.severity]}'>"
-                        f"{al.severity}</b> {esc(al.message)}<div class='rec'>→ {esc(al.recommendation)}</div></div>", unsafe_allow_html=True)
+                        f"{al.severity}</b> {esc(al.message)}<div class='rec'>→ {esc(al.recommendation)}</div>{actions_html(al)}</div>",
+                        unsafe_allow_html=True)
         if not r.alerts:
             st.caption("None.")
         so_far = [x for x in alerts if x.frame_id <= f.frame_id]
@@ -309,18 +349,13 @@ with tab_ask:
 
 # ---------------------------------------------------------------- arch
 with tab_arch:
+    st.image(str(Path(__file__).parent / "docs" / "architecture.png"), width=820)
     st.markdown("""
-```
- Telemetry ─┐                                   ┌─> Rules engine ──> Alerts + recommendations
-            ├─> Ingest / time-sync ─> Analyzer ─┤
- Frames ────┘    (per frame)          (text→    ├─> Entity tracker (re-ID, visits, dwell, flagged)
-                                      objects)  └─> SQLite index: frames · detections · events · alerts · FTS5
-                                                                   │
-                                     Summary + Q&A agent  <────────┘
-```
-- **Analyzer** turns a frame description into structured objects (type, color, make/model, action). It is a seam: swap in a VLM for real pixels.
-- **Entity tracker** gives the agent memory across the whole video. It knows the F150 at 17:40 is the same truck as at 08:15, and that tonight's hooded person was flagged at midnight.
-- **Rules** are small, ordered, declarative functions with per-entity cooldowns: intrusion, tampering, returning suspect, loitering, night presence, repeat vehicle, after-hours vehicle, low battery, altitude band.
-- **Index** is one row per frame plus one row per detected object, queryable by time, object, attribute, zone or full text.
-- **Scale path**: per-drone streams (Kafka/MQTT) feed stateless analyzer workers on GPUs and a shared entity store (Redis). Storage moves to Postgres/Timescale with pgvector for CLIP embeddings, raw frames go to object storage, and summaries roll up hierarchically (minute, hour, day) so LLM context stays bounded.
+- **Perception** turns a frame into structured objects (type, colour, make/model, outfit, action): a lexical parser for text frames, Gemini for real video. Both return the same `Detection`, so YOLO can slot in later without touching anything downstream.
+- **Entity tracker** gives the agent memory across the whole video. It knows the F150 at 17:40 is the same truck as at 08:15, and that tonight's hooded person was flagged at midnight. Two identical objects in one frame stay two entities, and an anonymous "person" that fits two candidates is not guessed.
+- **Rules** are small, ordered, deterministic functions with per-entity cooldowns: intrusion, tampering, returning suspect, loitering, night presence, repeat vehicle, after-hours vehicle, low battery, altitude band. Each alert carries a recommendation and simulated drone commands (spotlight, siren, follow, return to dock).
+- **Multi-drone**: every frame and alert has a `drone_id`. An intruder seen by two drones is one entity and one incident; battery and altitude alerts are per drone.
+- **Per-site tuning**: thresholds live in a site config (sidebar). Operators mark incidents as false alarms, and the agent shows which threshold to change.
+- **Index** is one row per frame plus one row per detected object, queryable by time, object, attribute, zone, drone or full text.
+- **Scale path**: per-drone streams (Kafka/MQTT) feed stateless perception workers (YOLO gating the VLM) and a shared entity store (Redis). Storage moves to Postgres/Timescale with pgvector for CLIP embeddings, raw frames go to object storage, and summaries roll up hierarchically (minute, hour, day) so LLM context stays bounded.
 """)

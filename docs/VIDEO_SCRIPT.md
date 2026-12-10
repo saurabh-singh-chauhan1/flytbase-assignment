@@ -33,7 +33,7 @@ Timing check: the suggested lines are about 3:10 of speech at a normal pace, whi
 | --- | --- | --- |
 | 4:00–4:20 | Your first prompt (claude.ai session) | What you did before prompting and why you phrased the first prompt that way. ⟦your own words⟧ |
 | 4:20–4:45 | This VS Code session: scroll to your first message, then to "Check if everything is working against the uploaded PDF" | "I don't let the AI change things blind: it summarises first and asks before every push. I had it audit the build against the brief and re-measure every number. That's how the experiments caught false alerts, and even one of the AI's own bugs." |
-| 4:45–5:00 | Terminal: `python -m pytest -q`, then `python experiments/vlm_consistency.py` | "29 tests and the experiments re-run in seconds, so every number in my report can be reproduced." |
+| 4:45–5:00 | Terminal: `python -m pytest -q`, then `python experiments/vlm_consistency.py` | "36 tests and the experiments re-run in seconds, so every number in my report can be reproduced." |
 
 ## If something breaks while recording
 

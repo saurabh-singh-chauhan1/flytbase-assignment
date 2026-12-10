@@ -34,6 +34,7 @@ class Telemetry:
     altitude_m: float
     battery_pct: float
     heading_deg: float = 0.0
+    drone_id: str = "drone-1"
 
     @property
     def lat(self) -> float:
@@ -53,10 +54,12 @@ class Frame:
     meta: dict = field(default_factory=dict)
 
 
-def _telemetry(ts: datetime, zone: str, battery: float, alt: float = 40.0, rng: random.Random | None = None) -> Telemetry:
+def _telemetry(ts: datetime, zone: str, battery: float, alt: float = 40.0, rng: random.Random | None = None,
+               drone_id: str = "drone-1") -> Telemetry:
     rng = rng or random.Random(0)
     x, y = ZONES.get(zone, (0, 0))
-    return Telemetry(ts, zone, x + rng.uniform(-3, 3), y + rng.uniform(-3, 3), alt, round(battery, 1), rng.uniform(0, 360))
+    return Telemetry(ts, zone, x + rng.uniform(-3, 3), y + rng.uniform(-3, 3), alt, round(battery, 1), rng.uniform(0, 360),
+                     drone_id)
 
 
 # (HH:MM, zone, description, altitude override or None)
@@ -125,16 +128,18 @@ _VEHICLES = [("Ford F150", "truck"), ("Toyota Camry", "car"), ("Honda Civic", "c
 _PEOPLE = ["black hoodie", "red jacket", "blue uniform", "grey jacket", "yellow vest"]
 
 
-def random_day(n: int = 500, seed: int = 7, day: datetime = DAY) -> list[Frame]:
-    """Procedurally generated frames for load / scale testing."""
+def random_day(n: int = 500, seed: int = 7, day: datetime = DAY, drones: int = 1) -> list[Frame]:
+    """Procedurally generated frames for load / scale testing. With drones > 1, frames alternate between drones,
+    each with its own battery."""
     rng = random.Random(seed)
     zones = [z for z in ZONES if z != "dock"]
     step = 86_400 / max(n, 1)
-    frames, battery = [], 100.0
+    frames, batteries = [], [100.0] * max(drones, 1)
     for i in range(n):
         ts = day + timedelta(seconds=int(i * step))
         zone = rng.choice(zones)
-        battery = 100.0 if battery < 15 else battery - rng.uniform(0.2, 1.5)
+        d = i % len(batteries)
+        battery = batteries[d] = 100.0 if batteries[d] < 15 else batteries[d] - rng.uniform(0.2, 1.5)
         roll = rng.random()
         if roll < 0.35:
             make, vtype = rng.choice(_VEHICLES)
@@ -147,14 +152,14 @@ def random_day(n: int = 500, seed: int = 7, day: datetime = DAY) -> list[Frame]:
             desc = f"Dog running across {zone}"
         else:
             desc = f"No activity at {zone}"
-        frames.append(Frame(i + 1, ts, _telemetry(ts, zone, battery, 40.0, rng), desc))
+        frames.append(Frame(i + 1, ts, _telemetry(ts, zone, battery, 40.0, rng, f"drone-{d + 1}"), desc))
     return frames
 
 
 def parse_custom_frames(text: str, day: datetime = DAY) -> list[Frame]:
-    """Parse lines like `00:01 | main gate | Person loitering at gate [| alt=40 | battery=55]`."""
+    """Parse lines like `00:01 | main gate | Person loitering at gate [| alt=40 | battery=55 | drone=drone-2]`."""
     rng = random.Random(1)
-    frames, battery = [], 100.0
+    frames, batteries = [], {}
     for line in text.strip().splitlines():
         if not line.strip() or line.strip().startswith("#"):
             continue
@@ -164,8 +169,9 @@ def parse_custom_frames(text: str, day: datetime = DAY) -> list[Frame]:
         h, m = map(int, parts[0].split(":")[:2])
         zone = parts[1].lower()
         extras = dict(p.split("=", 1) for p in parts[3:] if "=" in p)
-        battery = float(extras.get("battery", battery - 2))
+        drone = extras.get("drone", "drone-1").strip() or "drone-1"
+        battery = batteries[drone] = float(extras.get("battery", batteries.get(drone, 100.0) - 2))
         alt = float(extras.get("alt", 40))
         ts = day + timedelta(hours=h, minutes=m)
-        frames.append(Frame(len(frames) + 1, ts, _telemetry(ts, zone, battery, alt, rng), parts[2]))
+        frames.append(Frame(len(frames) + 1, ts, _telemetry(ts, zone, battery, alt, rng, drone), parts[2]))
     return frames

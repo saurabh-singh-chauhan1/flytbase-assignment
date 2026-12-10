@@ -224,3 +224,68 @@ def test_attributeless_detection_joins_recent_entity_in_same_zone():
     # 23:01 joins the white-shirt person (same zone, 1 min later); 23:30 is too late, so it stays anonymous
     assert labels == ["Person", "Person in white shirt"]
     assert sum(x.rule == "night_person" for x in a.alerts) == 2  # not 3: no duplicate alert at 23:01
+
+
+# --- limitations addressed: vocabulary, look-alikes, multi-drone, actions, site config -------------------
+def test_parser_covers_experiment_d_gaps():
+    (t,) = Analyzer().analyze("Freight train passing through the main gate crossing area.")
+    assert (t.category, t.obj_type, t.action) == ("vehicle", "train", "passing")
+    (p,) = Analyzer().analyze("Person in white shirt moving near campfire")
+    assert p.action == "walking"
+    assert Analyzer().analyze("Parking lot full of trucks") == []  # background plural is not an object
+
+
+def test_two_identical_trucks_in_one_frame_stay_two_entities():
+    a = SecurityAgent()
+    a.run(parse_custom_frames("08:00 | garage | Two blue Ford F150 trucks parked at garage\n"
+                              "08:05 | garage | Two blue Ford F150 trucks parked at garage"))
+    trucks = [e for e in a.tracker.entities.values() if e.category == "vehicle"]
+    assert len(trucks) == 2 and all(len(e.sightings) == 2 for e in trucks)
+    assert any("kept apart" in m for _, m in a.logs)
+
+
+def test_ambiguous_anonymous_detection_is_not_guessed():
+    a = SecurityAgent()
+    a.run(parse_custom_frames(
+        "10:00 | main gate | Person in red jacket standing at main gate, person in black hoodie standing at main gate\n"
+        "10:01 | main gate | Person standing at main gate"))
+    assert len(a.tracker.entities) == 3  # the anonymous person joins neither candidate
+    assert any("2 candidates in zone, not merged" in m for _, m in a.logs)
+
+
+def test_two_drones_one_intruder_one_incident_and_per_drone_safety():
+    a = SecurityAgent()
+    a.run(parse_custom_frames(
+        "00:01 | main gate | Person in black hoodie standing near main gate | drone=drone-1 | battery=60\n"
+        "00:02 | perimeter road | Person in black hoodie walking on perimeter road | drone=drone-2 | battery=60\n"
+        "00:03 | dock | Nothing | drone=drone-1 | battery=18\n"
+        "00:03 | garage | No activity | drone=drone-1 | battery=17\n"
+        "00:04 | garage | No activity | drone=drone-2 | battery=16"))
+    assert a.drones == ["drone-1", "drone-2"]
+    assert len(a.tracker.entities) == 1
+    assert any("handed over from drone-1 to drone-2" in m for _, m in a.logs)
+    assert len([x for x in a.alerts if x.rule == "night_person"]) == 1  # second drone does not re-alert
+    assert {x.drone_id for x in a.alerts if x.rule == "low_battery"} == {"drone-1", "drone-2"}
+    subjects = {i.subject for i in a.incidents()}
+    assert {"Person in black hoodie", "Drone drone-1", "Drone drone-2"} <= subjects
+    assert {r["drone_id"] for r in a.index.frames()} == {"drone-1", "drone-2"}
+
+
+def test_random_day_with_two_drones_alternates():
+    frames = random_day(10, 1, drones=2)
+    assert [f.telemetry.drone_id for f in frames[:4]] == ["drone-1", "drone-2", "drone-1", "drone-2"]
+
+
+def test_alerts_carry_drone_actions(agent):
+    (a,) = [x for x in alerts_by_rule(agent, "intrusion") if x.ts.hour == 2][:1]
+    assert "siren" in a.actions
+    row = next(r for r in agent.index.alerts() if r["rule"] == "intrusion")
+    assert "siren" in row["actions"]
+
+
+def test_site_config_tunes_thresholds(agent):
+    from drone_agent.rules import SiteConfig
+    strict = SecurityAgent(config=SiteConfig(loiter_min=10, repeat_visits=5))
+    strict.run(scripted_day())
+    assert not [x for x in strict.alerts if x.rule in ("loitering", "repeat_vehicle")]
+    assert alerts_by_rule(agent, "loitering") and alerts_by_rule(agent, "repeat_vehicle")  # default config fires both

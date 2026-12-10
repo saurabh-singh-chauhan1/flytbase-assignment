@@ -6,7 +6,7 @@
 
 > **At a glance.** A drone security agent that turns telemetry and video frames (simulated text, or real footage through Gemini) into logged events, rule-based alerts grouped into incidents, a frame-by-frame SQLite index and grounded Q&A.
 > - **Curated day:** 39 frames, 11 objects tracked, 9 alerts in 7 incidents, no daytime false positives. **Real clip:** 31 Gemini frames and 2 alerts, down from 4 after two fixes that the experiments found.
-> - **Tried and measured:** prompt iteration, a VLM self-consistency check, a noise-control ablation, text parser vs Gemini, and short-range re-ID. 29 tests; 20,000 frames in about 3 s.
+> - **Tried and measured:** prompt iteration, a VLM self-consistency check, a noise-control ablation, text parser vs Gemini, and short-range re-ID. 36 tests; 20,000 frames in about 3 s.
 
 ## Feature spec
 
@@ -29,9 +29,9 @@ Every frame passes through one layered pipeline. Text frames and real video shar
 ![Architecture](architecture.png)
 
 - **Perception.** A lexical parser reads text frames (offline, deterministic). Gemini 2.5 Flash watches real video and returns objects, attributes and actions through a JSON schema. Both return the same `Detection`.
-- **Fusion.** Each frame joins its telemetry: time, zone, altitude, battery.
-- **Entity tracking.** Objects are re-identified by signature (e.g. `vehicle:blue:Ford:F150:truck`), with entries, visits, dwell time per zone, and a flag after any HIGH or CRITICAL alert. A detection with no attributes ("person") joins the latest object of the same kind in that zone within 2 minutes.
-- **Event engine.** Ordered, deterministic rules with per-entity cooldowns; the most severe rule wins per sighting. Alerts about one subject less than 45 minutes apart form one incident, and a returning suspect's incident links to the earlier one.
+- **Fusion.** Each frame joins its telemetry: drone ID, time, zone, altitude, battery.
+- **Entity tracking.** Objects are re-identified by signature (e.g. `vehicle:blue:Ford:F150:truck`), with entries, visits, dwell time per zone, and a flag after any HIGH or CRITICAL alert. A detection with no attributes ("person") joins the object of the same kind seen in that zone within 2 minutes, only if exactly one fits. Identical objects in one frame stay separate.
+- **Event engine.** Ordered, deterministic rules with per-entity cooldowns; the most severe rule wins per sighting. Alerts about one subject less than 45 minutes apart form one incident, and a returning suspect's incident links to the earlier one. Each alert carries simulated drone actions, and thresholds come from a per-site config.
 - **Memory + index.** SQLite tables `frames`, `detections`, `events` and `alerts`, with FTS5 full-text search.
 - **Agentic reasoning.** An intent router answers common questions from SQL and memory. Open questions go to Gemini, grounded in the agent's memory.
 - **Next (dashed):** YOLO + ByteTrack in front of the VLM, and vector search over frames.
@@ -77,7 +77,7 @@ Alert fatigue, memory across the video, and noisy real footage are covered with 
 
 ## Testing
 
-29 pytest tests pass in under 1 s.
+36 pytest tests pass in under 1 s.
 
 | Area | Test | Checks |
 | --- | --- | --- |
@@ -88,8 +88,10 @@ Alert fatigue, memory across the video, and noisy real footage are covered with 
 | Incidents | `test_incidents_group_alerts_per_subject` | 9 alerts give 7 incidents; the grouping gap exceeds the cooldown |
 | VLM check | `test_vlm_consistency_check_fixes_self_contradiction` | "Train passing" + action "stopped" gives no false alert |
 
-The other 23 tests cover:
-- the analyzer
+The other 30 tests cover:
+- the analyzer, including the words added after Experiment D
+- look-alikes, ambiguous matches, and two drones (one intruder, one incident; battery alerts per drone)
+- drone actions on alerts, and site thresholds
 - index queries by time, object and text
 - Q&A: counts, time windows such as "after 10 pm", and a specific person beating a generic word
 - cooldowns
@@ -98,7 +100,7 @@ The other 23 tests cover:
 - the VLM pipeline
 - a 2,000-frame scale run
 
-- **Dynamic inputs**: the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN` lines.
+- **Dynamic inputs**: the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN | drone=drone-2` lines.
 - **Scale**: 20,000 frames in about 3.2 s on a laptop (0.16 ms/frame, median of 3 runs), with 36 entities, 1,917 alerts and 334 incidents. Re-identification keeps the entity count flat as frames grow.
 - **Regression checks**: every behaviour change was diffed against the previous version's output.
   - On the Q&A router, this caught "show the blue vehicle" returning the person in blue uniform. It was fixed and is now a test.
@@ -141,17 +143,17 @@ Each fix removes exactly one false alert: the "train stopped after hours" alert,
 
 **D. Is the cheap text parser good enough?** When Gemini returns no objects for a frame, the agent falls back to the lexical parser on Gemini's own description. I ran the parser on all 31 cached descriptions and compared it with Gemini's structured objects.
 
-| Measure | Agreement |
-| --- | --- |
-| Frames where Gemini returned objects: same object categories | 11 of 13 (85%) |
-| Matched people: same outfit | 11 of 11 (100%) |
-| Matched people: same action | 7 of 11 (64%) |
-| Frames where Gemini returned nothing but the parser found an object | 2 of 18 |
+| Measure | First parser | After adding the missing words |
+| --- | --- | --- |
+| Frames where Gemini returned objects: same object categories | 11 of 13 (85%) | 13 of 13 (100%) |
+| Matched people: same outfit | 11 of 11 (100%) | 11 of 11 (100%) |
+| Matched people: same action | 7 of 11 (64%) | 8 of 11 (73%) |
+| Frames where Gemini returned nothing but the parser found an object | 2 of 18 | 2 of 18 |
 
 - The parser is reliable for *who*: every outfit matched, and outfits drive re-ID.
-- It is weak on *what is happening*. In all 4 action misses it found no action at all: the text said "moving" or "looking up", or never stated the action, while Gemini read it from the image.
-- It also misses objects outside its vocabulary: both train frames.
-- So the design stays: Gemini's structured objects first, with the parser only as a fallback. I did not add "train" or "moving" to the vocabulary, because that would tune the parser to this one clip.
+- It was weak on *what is happening*: in all 4 action misses it found no action, because the text said "moving" or "looking up", or never stated the action.
+- It missed objects outside its vocabulary: both train frames.
+- I first held back, to avoid tuning the parser to one clip. The final version adds only general words: "train", "bus", "passing", "crossing", "driving", "moving". Plurals count only with a number ("two trucks"). The right column is on the same clip, so it is not an independent test. On the train frames the parser now says "passing" where Gemini said "stopped", and Experiment B shows the parser is right.
 
 **E. Short-range re-identification.** In the real clip, a thermal frame said only "…around person", so the fallback produced an anonymous "Person". That became a second entity and a second night alert for the man in the white shirt, who had been seen 38 seconds earlier in the same zone. Now a detection with no identifying attributes joins the most recent object of the same kind in the same zone within 2 minutes, and the log says so: *"Person in white shirt spotted at perimeter road ("person" matched to E1 by zone and time)."* On the real clip, objects go from 5 to 4 and alerts from 3 to 2. The curated, random and custom feeds are unchanged.
 
@@ -235,6 +237,7 @@ From that I planned separate modules (analysis, tracking, rules, index, orchestr
    Both are fixed and tested.
 4. Claude proposed two offline experiments, and I chose to run both (B and C).
 5. With time left, I asked for the report's listed limitations to be addressed and for a third experiment (D). Claude scoped what was feasible: incidents and short-range re-ID were built. GPS-based zones, CLIP search and a streaming VLM loop were left as next steps, with a reason for each.
+6. On the last day I asked for the remaining limitations to be fixed. Claude built the ones the pipeline supports, with 7 tests, and left those that need pixels or GPS. A diff of every feed showed only Experiment D changed.
 
 **Where the AI was wrong, and how it was caught.**
 - *Gemini* labelled a passing train "stopped", which raised a false after-hours alert. It was spotted while checking the report's numbers, and the root cause turned out to be the schema, which had no "passing" action (Experiment B).
@@ -248,7 +251,7 @@ From that I planned separate modules (analysis, tracking, rules, index, orchestr
 - *Claude* first set the incident gap equal to the 30-minute rule cooldown, which split ongoing situations into several incidents. The ablation exposed it (switching the cooldown off gave fewer incidents), and the gap was raised to 45 minutes with a test.
 
 **How I checked it.**
-- 29 tests
+- 36 tests
 - a headless run of every dashboard feed and tab after each change
 - report numbers regenerated from code
 - experiment scripts anyone can re-run
@@ -261,13 +264,13 @@ From that I planned separate modules (analysis, tracking, rules, index, orchestr
 
 ## Limitations and next steps
 
-Addressed in this version: grouping alerts into incidents (Experiment C), and attaching attribute-less detections to a recent entity (Experiment E).
+Addressed in the final version, each with a test:
+- **Look-alikes:** identical objects in one frame stay separate; an anonymous detection that fits two candidates is not merged.
+- **Vocabulary:** the words missing in Experiment D were added.
+- **Multi-drone:** a `drone_id` on every frame and alert. One intruder seen by two drones is one entity and one incident, with a handover log. Battery and altitude alerts are per drone.
+- **Drone actions and per-site tuning:** simulated commands with each alert (spotlight, siren, follow, return to dock); thresholds in a site config, tuned after operators mark false alarms.
 
-1. Re-ID is still appearance-based. Two people in similar clothes merge, and so do two identical blue F150s. When two people share a zone, the 2-minute association can attach an anonymous detection to the wrong one. Next: ByteTrack IDs to link frames within a visit, and plate OCR plus CLIP embeddings in pgvector to match across visits. Below a match threshold, the object becomes a new entity instead of merging.
-2. The text parser has vocabulary gaps (train, "moving"; Experiment D). Next: rely on VLM structured output, or grow the vocabulary from VLM output across many clips, not one.
-3. Zones on real video are guessed from pixels. Next: derive them from drone GPS and camera pose.
-4. Batch clip analysis. Next: hybrid perception. YOLO + ByteTrack run on every frame and give boxes, detector confidence and track IDs. Gemini is called on a crop only when a new track appears or a track enters a restricted zone. Both emit the same `Detection`, so the tracker, rules and index stay unchanged. Also: re-cache the demo clip with the fixed schema.
-5. Semantic search: "frames like this" via CLIP.
-6. Operator feedback on incidents to tune per-site thresholds (cooldowns, incident gap).
-7. Actions: drone spotlight, speaker, follow; SMS or app push.
-8. One drone. Next: a `drone_id` on every frame, detection and alert, so one intruder seen by two drones forms one incident.
+Still open:
+1. Re-ID across visits is appearance-based: two identical F150s seen at different times merge. Next: ByteTrack within a visit; plate OCR and CLIP in pgvector across visits.
+2. No pixel-level perception: no YOLO, no CLIP search, and zones on real video come from pixels, not GPS. Gemini watches the demo clip from a YouTube link, so there are no local pixels, and the free host has no room for a detector. Next: YOLO + ByteTrack on every frame with Gemini only on new tracks (same `Detection`), CLIP in pgvector, zones from GPS and camera pose.
+3. Actions and feedback are simulated and kept per session. Next: a real payload API and per-site feedback storage.

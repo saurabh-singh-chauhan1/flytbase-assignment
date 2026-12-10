@@ -7,7 +7,8 @@ from datetime import datetime
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS frames (
     frame_id INTEGER PRIMARY KEY, ts TEXT NOT NULL, zone TEXT, x REAL, y REAL, lat REAL, lon REAL,
-    altitude REAL, battery REAL, description TEXT, analyzer TEXT, n_detections INTEGER DEFAULT 0
+    altitude REAL, battery REAL, description TEXT, analyzer TEXT, n_detections INTEGER DEFAULT 0,
+    drone_id TEXT DEFAULT 'drone-1'
 );
 CREATE INDEX IF NOT EXISTS idx_frames_ts ON frames(ts);
 CREATE TABLE IF NOT EXISTS detections (
@@ -23,7 +24,7 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE TABLE IF NOT EXISTS alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, frame_id INTEGER, rule TEXT, severity TEXT,
-    entity_id TEXT, zone TEXT, message TEXT, recommendation TEXT
+    entity_id TEXT, zone TEXT, message TEXT, recommendation TEXT, drone_id TEXT DEFAULT 'drone-1', actions TEXT
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS frames_fts USING fts5(description, content='frames', content_rowid='frame_id');
 """
@@ -45,9 +46,9 @@ class FrameIndex:
     def add_frame(self, frame, analyzer: str, n_det: int) -> None:
         t = frame.telemetry
         self.conn.execute(
-            "INSERT INTO frames VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO frames VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (frame.frame_id, _iso(frame.ts), t.zone, t.x, t.y, t.lat, t.lon, t.altitude_m, t.battery_pct,
-             frame.description, analyzer, n_det))
+             frame.description, analyzer, n_det, t.drone_id))
         self.conn.execute("INSERT INTO frames_fts(rowid, description) VALUES (?,?)", (frame.frame_id, frame.description))
 
     def add_detection(self, frame, det, entity_id: str) -> None:
@@ -61,10 +62,12 @@ class FrameIndex:
         self.conn.execute("INSERT INTO events(ts, frame_id, entity_id, kind, message) VALUES (?,?,?,?,?)",
                           (_iso(ts), frame_id, entity_id, kind, message))
 
-    def add_alert(self, ts, frame_id, rule, severity, entity_id, zone, message, recommendation) -> None:
+    def add_alert(self, ts, frame_id, rule, severity, entity_id, zone, message, recommendation,
+                  drone_id: str = "drone-1", actions: str = "") -> None:
         self.conn.execute(
-            "INSERT INTO alerts(ts, frame_id, rule, severity, entity_id, zone, message, recommendation) VALUES (?,?,?,?,?,?,?,?)",
-            (_iso(ts), frame_id, rule, severity, entity_id, zone, message, recommendation))
+            "INSERT INTO alerts(ts, frame_id, rule, severity, entity_id, zone, message, recommendation, drone_id, actions)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (_iso(ts), frame_id, rule, severity, entity_id, zone, message, recommendation, drone_id, actions))
 
     def commit(self) -> None:
         self.conn.commit()

@@ -48,20 +48,21 @@ Alerts kept:
 
 ## D. Text parser vs Gemini (`text_parser_vs_vlm.py`)
 
+First parser: same categories 11/13 (85%), same outfit 11/11, same action 7/11 (64%), fallback found objects in 2 of 18 frames. Its misses were "train" and "moving"/"passing"/"crossing". The final parser adds those general words (and counts plurals only with a number). The run below is on the same clip, so it is not an independent test.
+
 ### Lexical parser vs Gemini structured output (31 cached frames)
 
 | Measure | Agreement |
 | --- | --- |
-| Frames where Gemini returned objects: same object categories found | 11/13 (85%) |
+| Frames where Gemini returned objects: same object categories found | 13/13 (100%) |
 | Matched people: same outfit | 11/11 (100%) |
-| Matched people: same action | 7/11 (64%) |
+| Matched people: same action | 8/11 (73%) |
 | Frames where Gemini returned no objects but the parser found some | 2 of 18 (2 detections) |
 
 Disagreements:
 - 00:28: Gemini action: standing vs parser action: None  ("Aerial view at night showing drone light shining on person in white shirt near river.")
-- 00:30: Gemini action: walking vs parser action: None  ("Person in white shirt moving near campfire while illuminated by drone light.")
-- 01:00: Gemini: {'vehicle': 1} vs parser: {}  ("Freight train passing through the main gate crossing area.")
-- 01:01: Gemini: {'vehicle': 1} vs parser: {}  ("Close-up of train crossing the property gate.")
+- 01:00: Gemini action: stopped vs parser action: passing  ("Freight train passing through the main gate crossing area.")
+- 01:01: Gemini action: stopped vs parser action: passing  ("Close-up of train crossing the property gate.")
 - 01:15: Gemini action: standing vs parser action: None  ("Low angle view of person in grey shirt near warehouse building looking up at drone.")
 - 01:23: Gemini: none vs parser: Person  ("Thermal aerial view showing green illumination on riverbank around person.")
 - 02:35: Gemini action: standing vs parser action: None  ("Low angle view of person in grey shirt looking up at flying security drone.")

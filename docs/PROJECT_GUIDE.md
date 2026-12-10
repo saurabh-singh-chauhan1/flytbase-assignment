@@ -62,7 +62,7 @@ Build a **Drone Security Analyst Agent**. A drone sits in a dock and monitors a 
 7. **Rules** (`rules.py`): 9 rules. Security: intrusion, tampering, returning suspect, loitering, night person, repeat vehicle, after-hours vehicle. Safety: low battery, altitude band.
 8. **Index** (`index.py`): SQLite + FTS5, with query by object, colour, zone, time and text.
 9. **Agent** (`agent.py`): orchestration, log lines, alert dedup, one-sentence summary, Q&A router, `context()` for the LLM.
-10. **Tests** (`tests/test_agent.py`): 29 tests, all passing.
+10. **Tests** (`tests/test_agent.py`): 36 tests, all passing.
 11. **Dashboard** (`app.py`): Overview, Frame replay with site map, Index search, Ask the agent, How it works. Verified with screenshots.
 12. **Pushed to GitHub and deployed** on Streamlit Cloud.
 13. **Gemini integration** (`vlm.py`): video to JSON frames (response schema), `VLMAnalyzer`, grounded `llm_answer`, retry and fallback. Demo output cached in `data/demo_video.json`.
@@ -82,7 +82,7 @@ drone_agent/
   rules.py                 alert rules + severities + recommendations
   index.py                 SQLite + FTS5 frame index
   agent.py                 SecurityAgent: process(), summary(), ask(), context()
-tests/test_agent.py        29 behaviour tests
+tests/test_agent.py        36 behaviour tests
 experiments/               ablation, VLM consistency, text-parser-vs-VLM scripts, RESULTS.md
 data/demo_video.json       cached Gemini output for the demo clip
 docs/                      this guide, report, video script, spec, architecture + screenshots

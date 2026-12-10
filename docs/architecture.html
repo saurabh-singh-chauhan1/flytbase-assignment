@@ -49,13 +49,13 @@ svg{display:block;font-family:"Segoe UI",system-ui,sans-serif}
 <path d="M130,152 V342" class="ln" marker-end="url(#a)"/>
 <rect x="30" y="344" width="900" height="70" rx="10" class="box"/>
 <text x="480" y="373" class="t">Multimodal fusion</text>
-<text x="480" y="398" class="s">one Frame per timestamp: telemetry + zone + detections (every analyzer returns the same Detection)</text>
+<text x="480" y="398" class="s">one Frame per timestamp and drone: telemetry + zone + detections (same Detection from every analyzer)</text>
 
 <!-- R4 tracking -->
 <path d="M480,414 V452" class="ln" marker-end="url(#a)"/>
 <rect x="30" y="454" width="900" height="70" rx="10" class="box"/>
 <text x="480" y="483" class="t">Entity tracking + temporal reasoning</text>
-<text x="480" y="508" class="s">re-identification, visits, dwell time (resets after a 5-min gap), flagged suspects</text>
+<text x="480" y="508" class="s">re-ID (look-alikes kept apart, drone handover), visits, dwell (resets after 5-min gap), flagged</text>
 
 <!-- R5 memory + events -->
 <path d="M480,524 V546 M245,546 H715" class="ln"/>
@@ -68,7 +68,7 @@ svg{display:block;font-family:"Segoe UI",system-ui,sans-serif}
 <rect x="500" y="568" width="430" height="96" rx="10" class="box" style="fill:#fbe9e9"/>
 <text x="715" y="597" class="t">Event engine</text>
 <text x="715" y="623" class="s">9 deterministic rules · severity · cooldown</text>
-<text x="715" y="644" class="s">alerts grouped into incidents</text>
+<text x="715" y="644" class="s">incidents · drone actions · per-site config</text>
 <path d="M500,618 H462" class="ln" marker-end="url(#a)"/>
 <text x="481" y="608" class="lbl" style="text-anchor:middle">log</text>
 

@@ -14,8 +14,6 @@ from .tracker import Entity, Sighting
 
 NIGHT_START, NIGHT_END = time(22, 0), time(5, 0)
 BUSINESS_START, BUSINESS_END = time(7, 0), time(19, 0)
-LOITER_MIN = timedelta(minutes=3)
-REPEAT_VISITS = 3
 LOW_BATTERY = 20.0
 ALT_MIN, ALT_MAX = 20.0, 120.0
 
@@ -54,6 +52,7 @@ class Rule:
     kind: str  # "detection" (runs per detection) | "frame" (runs once per frame)
     fn: Callable[[RuleContext], tuple[str, str] | None]
     cooldown: timedelta = timedelta(minutes=30)
+    actions: tuple[str, ...] = ()  # drone / dispatch commands sent with the alert (simulated in this prototype)
 
 
 def is_night(t: datetime) -> bool:
@@ -67,17 +66,6 @@ def after_hours(t: datetime) -> bool:
 
 
 # ---- detection rules ------------------------------------------------------
-
-def r_loitering(c: RuleContext):
-    if c.det.category != "person" or c.det.action in ("leaving", "walking", "unloading", "opening"):
-        return None
-    dwell = c.entity.dwell(c.zone, c.frame.ts)
-    if dwell >= LOITER_MIN or c.det.action == "loitering":
-        start = c.entity.dwell_start(c.zone) or c.frame.ts
-        return (f"{c.entity.label} loitering at {c.zone} since {start:%H:%M} ({int(dwell.total_seconds() // 60)} min)",
-                "Hover drone over subject, turn on spotlight + speaker warning, notify guard.")
-    return None
-
 
 def r_night_person(c: RuleContext):
     if c.det.category == "person" and is_night(c.frame.ts) and not c.entity.flagged:
@@ -112,13 +100,6 @@ def r_returning_suspect(c: RuleContext):
     return None
 
 
-def r_repeat_vehicle(c: RuleContext):
-    if c.det.category == "vehicle" and c.det.action == "entering" and c.entity.entries >= REPEAT_VISITS:
-        return (f"{c.entity.label} entered {c.entity.entries} times today (latest {c.hhmm})",
-                "Unusual repeat visits: check the plate against the visitor/staff list.")
-    return None
-
-
 def r_vehicle_after_hours(c: RuleContext):
     if c.det.category == "vehicle" and c.det.action in ("stopped", "parked", "entering") \
             and c.zone in ("perimeter road", "main gate") and (c.frame.ts.time() >= time(20, 0) or c.frame.ts.time() < time(6, 0)):
@@ -145,14 +126,48 @@ def r_altitude(c: RuleContext):
     return None
 
 
-RULES: list[Rule] = [
-    Rule("intrusion", "CRITICAL", "detection", r_restricted),
-    Rule("tampering", "CRITICAL", "detection", r_tampering, timedelta(minutes=10)),
-    Rule("returning_suspect", "HIGH", "detection", r_returning_suspect, timedelta(hours=2)),
-    Rule("loitering", "HIGH", "detection", r_loitering),
-    Rule("night_person", "HIGH", "detection", r_night_person, timedelta(minutes=30)),
-    Rule("repeat_vehicle", "MEDIUM", "detection", r_repeat_vehicle, timedelta(minutes=1)),
-    Rule("vehicle_after_hours", "MEDIUM", "detection", r_vehicle_after_hours),
-    Rule("low_battery", "WARNING", "frame", r_low_battery, timedelta(minutes=60)),
-    Rule("altitude", "WARNING", "frame", r_altitude, timedelta(minutes=10)),
-]
+@dataclass(frozen=True)
+class SiteConfig:
+    """Per-site thresholds an operator can tune (e.g. after marking false alarms)."""
+    loiter_min: float = 3.0       # minutes in one zone before "loitering"
+    repeat_visits: int = 3        # gate entries in a day before "repeat vehicle"
+    cooldown_scale: float = 1.0   # multiplies every rule's cooldown
+
+
+def make_rules(cfg: SiteConfig = SiteConfig()) -> list[Rule]:
+    """The rule set for one site. The default config reproduces RULES exactly."""
+    def loiter(c: RuleContext):
+        if c.det.category != "person" or c.det.action in ("leaving", "walking", "unloading", "opening"):
+            return None
+        if c.entity.dwell(c.zone, c.frame.ts) >= timedelta(minutes=cfg.loiter_min) or c.det.action == "loitering":
+            dwell = c.entity.dwell(c.zone, c.frame.ts)
+            start = c.entity.dwell_start(c.zone) or c.frame.ts
+            return (f"{c.entity.label} loitering at {c.zone} since {start:%H:%M} ({int(dwell.total_seconds() // 60)} min)",
+                    "Hover drone over subject, turn on spotlight + speaker warning, notify guard.")
+        return None
+
+    def repeat(c: RuleContext):
+        if c.det.category == "vehicle" and c.det.action == "entering" and c.entity.entries >= cfg.repeat_visits:
+            return (f"{c.entity.label} entered {c.entity.entries} times today (latest {c.hhmm})",
+                    "Unusual repeat visits: check the plate against the visitor/staff list.")
+        return None
+
+    cd = lambda **kw: timedelta(**kw) * cfg.cooldown_scale  # noqa: E731
+    return [
+        Rule("intrusion", "CRITICAL", "detection", r_restricted, cd(minutes=30),
+             ("hover over subject", "spotlight on", "siren", "SMS police + guard")),
+        Rule("tampering", "CRITICAL", "detection", r_tampering, cd(minutes=10),
+             ("hover over subject", "spotlight on", "speaker warning", "SMS guard")),
+        Rule("returning_suspect", "HIGH", "detection", r_returning_suspect, cd(hours=2),
+             ("follow subject", "push both clips to guard app")),
+        Rule("loitering", "HIGH", "detection", loiter, cd(minutes=30),
+             ("hover over subject", "spotlight on", "speaker warning")),
+        Rule("night_person", "HIGH", "detection", r_night_person, cd(minutes=30), ("follow subject", "record")),
+        Rule("repeat_vehicle", "MEDIUM", "detection", repeat, cd(minutes=1), ("zoom on plate",)),
+        Rule("vehicle_after_hours", "MEDIUM", "detection", r_vehicle_after_hours, cd(minutes=30), ("zoom on plate",)),
+        Rule("low_battery", "WARNING", "frame", r_low_battery, cd(minutes=60), ("return to dock",)),
+        Rule("altitude", "WARNING", "frame", r_altitude, cd(minutes=10), ("return to safe altitude band",)),
+    ]
+
+
+RULES: list[Rule] = make_rules()

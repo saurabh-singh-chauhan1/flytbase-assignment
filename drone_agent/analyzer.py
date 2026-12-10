@@ -7,15 +7,15 @@ in for real pixels: it only has to return the same `Detection` objects.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 COLORS = ["blue", "white", "red", "black", "silver", "grey", "gray", "green", "yellow", "brown", "orange"]
 MAKES = {
     "ford f150": ("Ford", "F150"), "ford f-150": ("Ford", "F150"), "f150": ("Ford", "F150"),
     "toyota camry": ("Toyota", "Camry"), "honda civic": ("Honda", "Civic"), "tesla model 3": ("Tesla", "Model 3"),
 }
-VEHICLE_TYPES = ["truck", "pickup", "van", "car", "suv", "motorcycle", "bike"]
-PERSON_WORDS = ["person", "man", "woman", "people", "intruder", "worker"]
+VEHICLE_TYPES = ["truck", "pickup", "van", "car", "suv", "motorcycle", "bike", "train", "bus"]
+PERSON_WORDS = ["person", "man", "woman", "people", "intruder", "worker", "men", "women"]
 ANIMAL_WORDS = ["dog", "cat", "deer"]
 ACTIONS = {
     "entering": "entering", "enters": "entering", "entered": "entering",
@@ -25,7 +25,10 @@ ACTIONS = {
     "loitering": "loitering", "standing": "standing", "crouching": "crouching", "lingering": "loitering",
     "walking": "walking", "running": "running", "unloading": "unloading", "opening": "opening",
     "spotted": "seen", "looking at the lock": "tampering", "tampering": "tampering", "holding a phone": "standing",
+    # gaps found in Experiment D: moving objects described without one of the verbs above
+    "passing": "passing", "crossing": "passing", "driving": "passing", "moving": "moving",
 }
+COUNTS = {"two": 2, "2": 2, "three": 3, "3": 3, "four": 4, "4": 4}
 EMPTY_PATTERNS = re.compile(r"\b(empty|no activity|quiet|nothing)\b", re.I)
 
 
@@ -85,6 +88,9 @@ class Analyzer:
             d = self._analyze_clause(clause)
             if d:
                 dets.append(d)
+                # "two blue F150 trucks": one detection per object, so the tracker can keep them apart
+                n = next((v for k, v in COUNTS.items() if re.search(rf"\b{k}\b", clause)), 1)
+                dets += [replace(d, attributes=dict(d.attributes)) for _ in range(n - 1)]
                 last = d
             elif last is not None:
                 # clause like "looking at the lock" refines previous subject
@@ -96,8 +102,13 @@ class Analyzer:
     def _analyze_clause(self, c: str) -> Detection | None:
         action = _find_action(c)
         # person
-        m = re.search(r"\b(person|man|woman|intruder|worker)\b(?: in (?:a |an )?([a-z]+ [a-z]+|[a-z]+))?", c)
+        # plurals count only with a number ("two people"); "a lot full of trucks" is background, not an object
+        counted = any(re.search(rf"\b{k}\b", c) for k in COUNTS)
+        plural = "|people|persons|men|women|intruders|workers" if counted else ""
+        m = re.search(rf"\b(person|man|woman|intruder|worker{plural})\b(?: in (?:a |an )?([a-z]+ [a-z]+|[a-z]+))?", c)
         if m:
+            if action in ("moving", "passing"):
+                action = "walking"
             outfit = m.group(2)
             if outfit and outfit.split()[-1] in ("standing", "walking", "near", "at"):
                 outfit = None
@@ -105,7 +116,9 @@ class Analyzer:
         for a in ANIMAL_WORDS:
             if re.search(rf"\b{a}\b", c):
                 return Detection("animal", a, action=action, confidence=0.8)
-        vtype = next((v for v in VEHICLE_TYPES if re.search(rf"\b{v}\b", c)), None)
+        if action == "moving":
+            action = "passing"
+        vtype = next((v for v in VEHICLE_TYPES if re.search(rf"\b{v}{'s?' if counted else ''}\b", c)), None)
         make = model = None
         for k, (mk, md) in MAKES.items():
             if k in c:

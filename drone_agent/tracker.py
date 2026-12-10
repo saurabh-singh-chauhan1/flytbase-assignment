@@ -24,6 +24,7 @@ class Sighting:
     frame_id: int
     zone: str
     action: str | None
+    drone_id: str = "drone-1"
 
 
 @dataclass
@@ -82,33 +83,54 @@ class EntityTracker:
     def __init__(self) -> None:
         self.entities: dict[str, Entity] = {}
         self._by_sig: dict[str, str] = {}
+        self.note: str | None = None  # why the last observe() did not merge, for the event log
 
-    def _recent_in_zone(self, det: Detection, ts: datetime, zone: str) -> str | None:
-        """Most recently seen entity of the same kind in the same zone, within ASSOC_GAP."""
-        best = None
+    def _recent_in_zone(self, det: Detection, ts: datetime, zone: str, frame_id: int) -> list[str]:
+        """Entities of the same kind last seen in the same zone within ASSOC_GAP (and not already in this frame)."""
+        out = []
         for e in self.entities.values():
             last = e.sightings[-1]
             if (e.category == det.category and (det.category == "person" or e.obj_type == det.obj_type)
-                    and last.zone == zone and timedelta(0) <= ts - last.ts <= ASSOC_GAP
-                    and (best is None or last.ts > best.sightings[-1].ts)):
-                best = e
-        return best.entity_id if best else None
+                    and last.zone == zone and timedelta(0) <= ts - last.ts <= ASSOC_GAP and last.frame_id != frame_id):
+                out.append(e.entity_id)
+        return out
 
-    def observe(self, det: Detection, ts: datetime, frame_id: int, zone: str) -> tuple[Entity, bool, Sighting | None]:
+    def _by_signature(self, det: Detection, frame_id: int) -> tuple[str | None, str, int]:
+        """Entity for this signature that is not already in this frame. Two identical objects in one frame
+        (two blue F150s) cannot be the same entity, so the second gets its own signature "sig#2"."""
+        k = 1
+        while True:
+            sig = det.signature if k == 1 else f"{det.signature}#{k}"
+            eid = self._by_sig.get(sig)
+            if eid is None or self.entities[eid].sightings[-1].frame_id != frame_id:
+                return eid, sig, k
+            k += 1
+
+    def observe(self, det: Detection, ts: datetime, frame_id: int, zone: str,
+                drone_id: str = "drone-1") -> tuple[Entity, bool, Sighting | None]:
         """Returns (entity, is_new, previous_sighting)."""
-        eid = self._by_sig.get(det.signature)
-        if eid is None and not _has_identity(det):
+        self.note = None
+        eid, sig, k = self._by_signature(det, frame_id)
+        if eid is None and k == 1 and not _has_identity(det):
             # e.g. a thermal frame that only says "person": attach it to whoever was just here, instead of
-            # inventing a second, anonymous person (and a second alert) for the same subject
-            eid = self._recent_in_zone(det, ts, zone)
+            # inventing a second, anonymous person (and a second alert) for the same subject. If two
+            # candidates fit, do not guess: keep it as its own entity.
+            cands = self._recent_in_zone(det, ts, zone, frame_id)
+            if len(cands) == 1:
+                eid = cands[0]
+            elif cands:
+                self.note = f"{len(cands)} candidates in zone, not merged"
         is_new = eid is None
         if is_new:
             eid = f"E{len(self.entities) + 1}"
-            self._by_sig[det.signature] = eid
-            self.entities[eid] = Entity(eid, det.signature, det.label, det.category, det.obj_type)
+            self._by_sig[sig] = eid
+            label = det.label if k == 1 else f"{det.label} #{k}"
+            self.entities[eid] = Entity(eid, sig, label, det.category, det.obj_type)
+            if k > 1:
+                self.note = f"same frame as {self._by_sig[det.signature]}, kept apart"
         ent = self.entities[eid]
         prev = ent.sightings[-1] if ent.sightings else None
-        ent.sightings.append(Sighting(ts, frame_id, zone, det.action))
+        ent.sightings.append(Sighting(ts, frame_id, zone, det.action, drone_id))
         if det.action == "entering":
             ent.entries += 1
         elif det.action == "leaving":
