@@ -5,8 +5,8 @@ Read `docs/PROJECT_GUIDE.md` first. It has the problem, challenges, steps, layou
 
 ## Commands
 - Run: `streamlit run app.py`
-- Test: `python -m pytest -q` (27 tests, must stay green)
-- Experiments: `python experiments/ablation_alert_noise.py`, `python experiments/vlm_consistency.py` (offline; results in `experiments/RESULTS.md`)
+- Test: `python -m pytest -q` (29 tests, must stay green)
+- Experiments: `python experiments/ablation_alert_noise.py`, `python experiments/vlm_consistency.py`, `python experiments/text_parser_vs_vlm.py` (offline; results in `experiments/RESULTS.md`)
 - Report PDF: `bash docs/export_pdf.sh` (pandoc + Chrome)
 
 ## Rules

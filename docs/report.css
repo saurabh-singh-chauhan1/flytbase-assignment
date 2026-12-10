@@ -27,5 +27,6 @@ tr { break-inside: avoid; }
 th, td { border: 1px solid #d8d8dc; padding: 3pt 5pt; text-align: left; vertical-align: top; }
 th { background: #f2f2f5; font-weight: 600; }
 
-blockquote { margin: 6pt 0; padding: 4pt 9pt; border-left: 3px solid #e0a800; background: #fff8e1; color: #5c4a00; }
-img { display: block; max-width: 100%; max-height: 105mm; margin: 6pt auto 8pt; break-inside: avoid; }
+blockquote { margin: 8pt 0 10pt; padding: 5pt 10pt; border-left: 3px solid #0b5fbf; background: #eef4fc; color: #1d1d1f; }
+blockquote p, blockquote ul { margin: 2pt 0; }
+img { display: block; max-width: 100%; max-height: 100mm; margin: 6pt auto 8pt; break-inside: avoid; }
