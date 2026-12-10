@@ -30,3 +30,4 @@ th { background: #f2f2f5; font-weight: 600; }
 blockquote { margin: 8pt 0 10pt; padding: 5pt 10pt; border-left: 3px solid #0b5fbf; background: #eef4fc; color: #1d1d1f; }
 blockquote p, blockquote ul { margin: 2pt 0; }
 img { display: block; max-width: 100%; max-height: 92mm; margin: 6pt auto 8pt; break-inside: avoid; }
+img[alt="Architecture"] { width: 78%; max-height: none; }

@@ -2,90 +2,91 @@
 <html><head><meta charset="utf-8"><style>
 html,body{margin:0;padding:0;background:#fff}
 svg{display:block;font-family:"Segoe UI",system-ui,sans-serif}
-.box{fill:#fff;stroke:#c9c9c4;stroke-width:1.2}
-.next{fill:#fafafa;stroke:#9a9a94;stroke-width:1.2;stroke-dasharray:6 4}
-.t{font-size:15px;font-weight:600;fill:#1d1d1b;text-anchor:middle}
-.tn{font-size:15px;font-weight:600;fill:#77776f;text-anchor:middle}
-.s{font-size:12px;fill:#55554f;text-anchor:middle}
-.ln{stroke:#a8a8a0;stroke-width:1.4;fill:none}
-.lnd{stroke:#a8a8a0;stroke-width:1.4;fill:none;stroke-dasharray:5 4}
-.red{stroke:#c0504d;stroke-width:1.6;fill:none}
-.lbl{font-size:11px;fill:#77776f}
-.lred{font-size:12px;fill:#b0413e}
-.tag{font-size:10px;font-weight:700;fill:#77776f;letter-spacing:.5px}
+.box{fill:#fff;stroke:#b9b9b3;stroke-width:1.4}
+.next{fill:#fafafa;stroke:#8f8f89;stroke-width:1.4;stroke-dasharray:7 5}
+.t{font-size:19px;font-weight:600;fill:#1d1d1b;text-anchor:middle}
+.tn{font-size:19px;font-weight:600;fill:#6f6f68;text-anchor:middle}
+.s{font-size:15px;fill:#45453f;text-anchor:middle}
+.ln{stroke:#9a9a92;stroke-width:1.6;fill:none}
+.lnd{stroke:#9a9a92;stroke-width:1.6;fill:none;stroke-dasharray:6 5}
+.red{stroke:#c0504d;stroke-width:1.8;fill:none}
+.lbl{font-size:14px;fill:#6f6f68}
+.lred{font-size:15px;fill:#b0413e}
 </style></head><body>
-<svg width="900" height="850" viewBox="0 0 900 850" xmlns="http://www.w3.org/2000/svg">
+<!-- Render: chrome --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=960,940 --screenshot=architecture.png architecture.html -->
+<svg width="960" height="940" viewBox="0 0 960 940" xmlns="http://www.w3.org/2000/svg">
 <defs>
- <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#a8a8a0"/></marker>
+ <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a92"/></marker>
  <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c0504d"/></marker>
 </defs>
 
-<text x="30" y="36" style="font-size:20px;font-weight:700;fill:#1d1d1b">Layered pipeline: perception, memory, rules, agent</text>
-<rect x="30" y="52" width="26" height="12" rx="3" class="box"/><text x="62" y="62" class="lbl">built and running</text>
-<rect x="170" y="52" width="26" height="12" rx="3" class="next"/><text x="202" y="62" class="lbl">designed next step</text>
+<text x="30" y="36" style="font-size:24px;font-weight:700;fill:#1d1d1b">Layered pipeline: perception, memory, rules, agent</text>
+<rect x="30" y="52" width="30" height="15" rx="3" class="box"/><text x="68" y="65" class="lbl">built and running</text>
+<rect x="200" y="52" width="30" height="15" rx="3" class="next"/><text x="238" y="65" class="lbl">designed next step</text>
 
 <!-- R1 input -->
-<rect x="30" y="84" width="240" height="60" rx="10" class="box" style="fill:#eaf1fb"/>
-<text x="150" y="109" class="t">Drone telemetry</text><text x="150" y="128" class="s">time, zone, altitude, battery</text>
-<rect x="300" y="84" width="570" height="60" rx="10" class="box" style="fill:#eaf1fb"/>
-<text x="585" y="109" class="t">Video</text><text x="585" y="128" class="s">text frame descriptions, or a real clip (YouTube / upload)</text>
+<rect x="30" y="86" width="200" height="66" rx="10" class="box" style="fill:#eaf1fb"/>
+<text x="130" y="114" class="t">Drone telemetry</text><text x="130" y="138" class="s">time, zone, altitude, battery</text>
+<rect x="260" y="86" width="670" height="66" rx="10" class="box" style="fill:#eaf1fb"/>
+<text x="595" y="114" class="t">Video</text><text x="595" y="138" class="s">text frame descriptions, or a real clip (YouTube / upload)</text>
 
 <!-- R2 perception -->
-<path d="M585,144 V164 M388.3,164 H781.7" class="ln"/>
-<path d="M388.3,164 V182" class="ln" marker-end="url(#a)"/>
-<path d="M585,164 V182" class="ln" marker-end="url(#a)"/>
-<path d="M781.7,164 V182" class="lnd" marker-end="url(#a)"/>
-<rect x="300" y="184" width="176.7" height="80" rx="10" class="box"/>
-<text x="388.3" y="210" class="t">Lexical parser</text><text x="388.3" y="230" class="s">text frames</text><text x="388.3" y="246" class="s">offline, deterministic</text>
-<rect x="496.7" y="184" width="176.7" height="80" rx="10" class="box"/>
-<text x="585" y="210" class="t">Gemini 2.5 Flash</text><text x="585" y="230" class="s">VLM: objects, attributes,</text><text x="585" y="246" class="s">actions as JSON schema</text>
-<rect x="693.3" y="184" width="176.7" height="80" rx="10" class="next"/>
-<text x="781.7" y="210" class="tn">YOLO + ByteTrack</text><text x="781.7" y="230" class="s">boxes, confidence, track IDs;</text><text x="781.7" y="246" class="s">calls the VLM on new tracks</text>
+<path d="M595,152 V172 M366.3,172 H823.7" class="ln"/>
+<path d="M366.3,172 V192" class="ln" marker-end="url(#a)"/>
+<path d="M595,172 V192" class="ln" marker-end="url(#a)"/>
+<path d="M823.7,172 V192" class="lnd" marker-end="url(#a)"/>
+<rect x="260" y="194" width="212.7" height="100" rx="10" class="box"/>
+<text x="366.3" y="224" class="t">Lexical parser</text><text x="366.3" y="250" class="s">text frames</text><text x="366.3" y="270" class="s">offline, deterministic</text>
+<rect x="488.7" y="194" width="212.7" height="100" rx="10" class="box"/>
+<text x="595" y="224" class="t">Gemini 2.5 Flash</text><text x="595" y="250" class="s">VLM: objects, attributes,</text><text x="595" y="270" class="s">actions as JSON schema</text>
+<rect x="717.3" y="194" width="212.7" height="100" rx="10" class="next"/>
+<text x="823.7" y="224" class="tn">YOLO + ByteTrack</text><text x="823.7" y="250" class="s">boxes, confidence, IDs;</text><text x="823.7" y="270" class="s">calls the VLM on new tracks</text>
 
 <!-- R3 fusion -->
-<path d="M388.3,264 V289 M585,264 V289 M388.3,289 H585" class="ln"/>
-<path d="M781.7,264 V289 H585" class="lnd"/>
-<path d="M585,289 V312" class="ln" marker-end="url(#a)"/>
-<path d="M150,144 V312" class="ln" marker-end="url(#a)"/>
-<rect x="30" y="314" width="840" height="60" rx="10" class="box"/>
-<text x="450" y="339" class="t">Multimodal fusion</text>
-<text x="450" y="358" class="s">one Frame per timestamp: telemetry + zone + detections (every analyzer returns the same Detection)</text>
+<path d="M366.3,294 V319 M595,294 V319 M366.3,319 H595" class="ln"/>
+<path d="M823.7,294 V319 H595" class="lnd"/>
+<path d="M595,319 V342" class="ln" marker-end="url(#a)"/>
+<path d="M130,152 V342" class="ln" marker-end="url(#a)"/>
+<rect x="30" y="344" width="900" height="70" rx="10" class="box"/>
+<text x="480" y="373" class="t">Multimodal fusion</text>
+<text x="480" y="398" class="s">one Frame per timestamp: telemetry + zone + detections (every analyzer returns the same Detection)</text>
 
 <!-- R4 tracking -->
-<path d="M450,374 V412" class="ln" marker-end="url(#a)"/>
-<rect x="30" y="414" width="840" height="60" rx="10" class="box"/>
-<text x="450" y="439" class="t">Entity tracking + temporal reasoning</text>
-<text x="450" y="458" class="s">re-identification, visits, dwell time (resets after a 5-min gap), flagged suspects</text>
+<path d="M480,414 V452" class="ln" marker-end="url(#a)"/>
+<rect x="30" y="454" width="900" height="70" rx="10" class="box"/>
+<text x="480" y="483" class="t">Entity tracking + temporal reasoning</text>
+<text x="480" y="508" class="s">re-identification, visits, dwell time (resets after a 5-min gap), flagged suspects</text>
 
 <!-- R5 memory + events -->
-<path d="M450,474 V494 M230,494 H670" class="ln"/>
-<path d="M230,494 V512" class="ln" marker-end="url(#a)"/>
-<path d="M670,494 V512" class="ln" marker-end="url(#a)"/>
-<rect x="30" y="514" width="400" height="80" rx="10" class="box" style="fill:#e3f4ee"/>
-<text x="230" y="540" class="t">Memory + frame index</text>
-<text x="230" y="560" class="s">SQLite: frames, detections, events, alerts</text>
-<text x="230" y="576" class="s">FTS5 full-text search · vector search next</text>
-<rect x="470" y="514" width="400" height="80" rx="10" class="box" style="fill:#fbe9e9"/>
-<text x="670" y="540" class="t">Event engine</text>
-<text x="670" y="560" class="s">9 deterministic rules · severity · cooldown</text>
-<text x="670" y="576" class="s">alerts grouped into incidents</text>
-<path d="M470,554 H432" class="ln" marker-end="url(#a)"/>
-<text x="451" y="547" class="lbl" style="text-anchor:middle">log</text>
+<path d="M480,524 V546 M245,546 H715" class="ln"/>
+<path d="M245,546 V566" class="ln" marker-end="url(#a)"/>
+<path d="M715,546 V566" class="ln" marker-end="url(#a)"/>
+<rect x="30" y="568" width="430" height="96" rx="10" class="box" style="fill:#e3f4ee"/>
+<text x="245" y="597" class="t">Memory + frame index</text>
+<text x="245" y="623" class="s">SQLite: frames, detections, events, alerts</text>
+<text x="245" y="644" class="s">FTS5 full-text search · vector search next</text>
+<rect x="500" y="568" width="430" height="96" rx="10" class="box" style="fill:#fbe9e9"/>
+<text x="715" y="597" class="t">Event engine</text>
+<text x="715" y="623" class="s">9 deterministic rules · severity · cooldown</text>
+<text x="715" y="644" class="s">alerts grouped into incidents</text>
+<path d="M500,618 H462" class="ln" marker-end="url(#a)"/>
+<text x="481" y="608" class="lbl" style="text-anchor:middle">log</text>
 
 <!-- R6 agent -->
-<path d="M230,594 V642" class="ln" marker-end="url(#a)"/>
-<rect x="30" y="644" width="400" height="70" rx="10" class="box" style="fill:#f1eafb"/>
-<text x="230" y="668" class="t">Agentic reasoning</text>
-<text x="230" y="687" class="s">intent router answers from SQL + memory;</text>
-<text x="230" y="702" class="s">Gemini only for open questions, grounded</text>
-<path d="M670,594 V762" class="red" marker-end="url(#r)"/>
-<text x="684" y="672" class="lred">alerts go straight to the operator,</text>
-<text x="684" y="688" class="lred">never through the LLM</text>
+<path d="M245,664 V714" class="ln" marker-end="url(#a)"/>
+<rect x="30" y="716" width="430" height="84" rx="10" class="box" style="fill:#f1eafb"/>
+<text x="245" y="745" class="t">Agentic reasoning</text>
+<text x="245" y="770" class="s">intent router answers from SQL + memory;</text>
+<text x="245" y="790" class="s">Gemini only for open questions, grounded</text>
+<path d="M715,664 V846" class="red" marker-end="url(#r)"/>
+<text x="732" y="740" class="lred">alerts go straight</text>
+<text x="732" y="760" class="lred">to the operator,</text>
+<text x="732" y="780" class="lred">never through the LLM</text>
 
 <!-- R7 dashboard -->
-<path d="M230,714 V762" class="ln" marker-end="url(#a)"/>
-<rect x="30" y="764" width="840" height="60" rx="10" class="box" style="fill:#eef2f7"/>
-<text x="450" y="789" class="t">Security dashboard</text>
-<text x="450" y="808" class="s">incidents and alerts · frame replay with site map · index search · ask the agent</text>
+<path d="M245,800 V846" class="ln" marker-end="url(#a)"/>
+<rect x="30" y="848" width="900" height="70" rx="10" class="box" style="fill:#eef2f7"/>
+<text x="480" y="877" class="t">Security dashboard</text>
+<text x="480" y="902" class="s">incidents and alerts · frame replay with site map · index search · ask the agent</text>
 </svg>
 </body></html>
