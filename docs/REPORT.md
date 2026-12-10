@@ -4,9 +4,9 @@
 
 *If the app shows a "gone to sleep" screen, click the wake-up button. It is back in about 30 seconds.*
 
-> **At a glance.** A drone security agent that turns telemetry and video frames (simulated text, or real footage through Gemini) into logged events, rule-based alerts grouped into incidents, a frame-by-frame SQLite index and grounded Q&A.
-> - **Curated day:** 39 frames, 11 objects tracked, 9 alerts in 7 incidents, no daytime false positives. **Real clip:** 31 Gemini frames and 2 alerts, down from 4 after two fixes that the experiments found.
-> - **Tried and measured:** prompt iteration, a VLM self-consistency check, a noise-control ablation, text parser vs Gemini, and short-range re-ID. 40 tests; 20,000 frames in about 3 s.
+> **At a glance.** A drone security agent that turns telemetry and video frames (simulated text, or real footage through Gemini) into logged events, rule-based alerts grouped into incidents, a frame-by-frame SQLite index and grounded Q&A. Site door and motion sensors are checked against what the drone sees.
+> - **Curated day:** 39 frames, 11 objects tracked, 9 alerts in 7 incidents from the drone, no daytime false positives. With the site sensors on (the default), 8 sensor trips add 3 alerts, including a confirmed break-in: 12 alerts in 9 incidents. **Real clip:** 31 Gemini frames and 2 alerts, down from 4 after two fixes that the experiments found.
+> - **Tried and measured:** prompt iteration, a VLM self-consistency check, a noise-control ablation, text parser vs Gemini, and short-range re-ID. 47 tests; 20,000 frames in about 3 s.
 
 ## Feature spec
 
@@ -27,7 +27,8 @@ Every frame passes through one layered pipeline. Text frames and real video shar
 - **Fusion.** Each frame joins its telemetry: drone ID, time, zone, altitude, battery.
 - **Entity tracking.** Re-ID by signature (e.g. `vehicle:blue:Ford:F150:truck`), with entries, visits, dwell per zone, and a flag after any HIGH or CRITICAL alert. A detection with no attributes ("person") joins a same-kind object seen in that zone within 2 minutes, only if exactly one fits. Identical objects in one frame stay separate.
 - **Event engine.** Ordered, deterministic rules with per-entity cooldowns; the most severe rule wins per sighting. Alerts about one subject under 45 minutes apart form one incident, linked to the subject's earlier incident. Each alert carries simulated drone actions; thresholds come from a per-site config.
-- **Memory + index.** SQLite tables `frames`, `detections`, `events`, `alerts`, with FTS5 full-text search.
+- **Sensor fusion.** A door contact or motion detector trip is checked against the drone's view of the same zone within 2 minutes, before or after. Door plus a person in view after hours: CRITICAL "break-in confirmed". Trip with no drone view: the drone is sent to look. Motion sensor tripping with nothing in view: flagged for maintenance after the 3rd time. Business hours: logged only.
+- **Memory + index.** SQLite tables `frames`, `detections`, `events`, `alerts`, `sensor_events`, with FTS5 full-text search.
 - **Agentic reasoning.** An intent router answers common questions from SQL and memory; open questions go to Gemini, grounded in memory.
 - **Next (dashed):** YOLO + ByteTrack in front of the VLM, and vector search over frames.
 
@@ -64,12 +65,13 @@ Key decision: rules stay deterministic code, never delegated to the LLM, because
 - **Repeat visitors:** the F150 at 17:40 is "entry #2 today", matched to 08:15. The Civic's 3rd entry raises a MEDIUM alert.
 - **Returning suspect:** the black-hoodie person tampered with the lock at 00:02; at 23:45 the agent raises "Previously flagged person is back (first seen 00:01)".
 - **Noise control:** one alert per sighting, per-entity cooldowns, and incidents: 9 alerts in 7 incidents, no daytime false positives (Experiment C). Tampering, loitering and night alerts form one CRITICAL incident; the 23:45 return is a new incident linked to it.
-- **Summary:** "Between 00:00-23:50 the drone indexed 39 frames and tracked 11 unique objects (5 people, 5 vehicles, 1 animal; repeat visits: Silver Honda Civic 3x, Blue Ford F150 2x), raising 9 alerts in 7 incidents; top concern: person in black hoodie appears to be tampering with main gate lock, 00:02." Built from the same memory as the dashboard, so the counts match.
+- **Sensors + drone:** of the curated day's 8 trips, 4 are confirmed by the drone, 2 had no drone nearby (the drone is sent to look), 1 shows only a parked car, and 1 is the dog. The warehouse door opening while the drone sees the grey-jacket intruder becomes "Break-in confirmed", in the same incident as his fence climb. Motion the drone confirms adds no alert, since the drone's own rules already alert on the person.
+- **Summary (sensors off):** "Between 00:00-23:50 the drone indexed 39 frames and tracked 11 unique objects (5 people, 5 vehicles, 1 animal; repeat visits: Silver Honda Civic 3x, Blue Ford F150 2x), raising 9 alerts in 7 incidents; top concern: person in black hoodie appears to be tampering with main gate lock, 00:02." Built from the same memory as the dashboard, so the counts match.
 - **Follow-up questions:** the router covers objects, counts, incidents, time windows ("at 00:01", "between 20:00 and 21:00", "after 10 pm"), alerts, entity history, telemetry and full text. A specific object ("the person in the black hoodie") beats a generic word ("person"). Gemini handles the rest, on memory capped at 250 lines.
 
 ## Testing
 
-40 pytest tests pass in under 1 s.
+47 pytest tests pass in under 2 s.
 
 | Area | Test | Checks |
 | --- | --- | --- |
@@ -79,10 +81,11 @@ Key decision: rules stay deterministic code, never delegated to the LLM, because
 | Precision | `test_no_alert_for_normal_daytime_traffic` | No security alerts from 08:00 to 18:00 |
 | Incidents | `test_incidents_group_alerts_per_subject` | 9 alerts give 7 incidents; the grouping gap exceeds the cooldown |
 | VLM check | `test_vlm_consistency_check_fixes_self_contradiction` | "Train passing" + action "stopped" gives no false alert |
+| Sensor fusion | `test_door_plus_person_in_view_is_a_confirmed_break_in` | Door + intruder in view: CRITICAL, same incident as the fence climb |
 
-The other 34 cover the analyzer (including tampering wording such as "touching gate lock"), custom frames typed in any order, Gemini output from a second clip (the patrol drone is not an object; "Peugeot", "car" and "hatchback" seconds apart are one car, but never a guess between two), look-alikes and ambiguous matches, two drones (one intruder, one incident; battery per drone), drone actions, site thresholds, index queries, Q&A time windows and entity priority, cooldowns, an emergency (fence climb at 15% battery), short-range re-ID, the VLM pipeline and a 2,000-frame run.
+The other 40 cover site sensors (a trip waits 2 minutes for the drone; a sensor tripping with nothing in view is flagged; business hours only log; sensors off leave every result unchanged), the analyzer (including tampering wording such as "touching gate lock"), custom frames typed in any order, Gemini output from a second clip (the patrol drone is not an object; "Peugeot", "car" and "hatchback" seconds apart are one car, but never a guess between two), look-alikes and ambiguous matches, two drones (one intruder, one incident; battery per drone), drone actions, site thresholds, index queries, Q&A time windows and entity priority, cooldowns, an emergency (fence climb at 15% battery), short-range re-ID, the VLM pipeline and a 2,000-frame run.
 
-- **Dynamic inputs:** the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN | drone=drone-2` lines, starting from five ready-made scenarios (night intruder, vehicle casing the property, two-drone handover, low battery mid-chase, a quiet working day). On real video, the clip plays beside what the agent saw at that moment.
+- **Dynamic inputs:** the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN | drone=drone-2` lines, starting from six ready-made scenarios (night intruder, door and motion sensors, vehicle casing the property, two-drone handover, low battery mid-chase, a quiet working day). A line like `23:05 | warehouse | sensor: side door opened` is a sensor trip. On real video, the clip plays beside what the agent saw at that moment.
 - **Scale:** 20,000 frames in about 3.2 s on a laptop (0.16 ms/frame, median of 3), with 36 entities, 1,917 alerts, 334 incidents. Re-ID keeps the entity count flat as frames grow.
 - **Regression checks:** every behaviour change was diffed against the previous output. This caught "show the blue vehicle" returning the person in blue uniform (now a test), and a plural rule that turned background trucks into a tracked entity (fixed before commit).
 
@@ -197,7 +200,7 @@ I did not simply accept the generated outputs. I reviewed the implementation, ra
 4. Claude proposed two offline experiments; I chose to run both (B, C).
 5. I asked for the listed limitations to be addressed and for Experiment D. Incidents and short-range re-ID were built; GPS zones, CLIP and a streaming VLM were left as next steps, with reasons.
 6. On the last day I asked for the remaining limitations to be fixed. Claude built look-alikes, vocabulary, multi-drone, drone actions and per-site thresholds, with 7 tests, and left what needs pixels or GPS. A diff of every feed showed only Experiment D changed. I then had the report tightened from 9 pages to 7.
-7. I tested the live app myself with my own frames and a second YouTube clip. That found a missed tampering phrase, frames typed out of order, Gemini listing the patrol drone as a vehicle, and one car named three ways in seconds. Each was fixed with a test, and a diff showed every other feed unchanged. I then asked for a brighter UI, frame playback, and the video playing in sync with the agent's detections.
+7. I tested the live app myself with my own frames and a second YouTube clip. That found a missed tampering phrase, frames typed out of order, Gemini listing the patrol drone as a vehicle, and one car named three ways in seconds. Each was fixed with a test, and a diff showed every other feed unchanged. I then asked for a brighter UI, frame playback, the video playing in sync with the agent's detections, and door and motion sensors checked against the drone's view. A diff showed every feed unchanged with the sensors off.
 
 **Where the AI was wrong, and how it was caught.**
 - *Gemini* labelled a passing train "stopped", raising a false after-hours alert. Found while checking report numbers; the root cause was the schema (B). Its first prompt also described interview shots (A).
@@ -207,7 +210,7 @@ I did not simply accept the generated outputs. I reviewed the implementation, ra
 - *Claude*'s first plural rule turned background trucks in the real clip into a tracked "Truck". The diff against the previous output caught it; plurals now need a number.
 - *Claude*'s timeline drew one Plotly line per alert, which is quadratic: a 20,000-frame day took over 10 minutes to render. A headless click-through of every input caught it; drawing all lines in one call brought it to 4 s.
 
-**How I checked it.** 40 tests; a headless run of every dashboard feed and tab after each change; a diff of every feed's output before and after; report numbers regenerated from code; re-runnable experiment scripts; and the live app clicked through in an incognito window, compared line by line with a local run.
+**How I checked it.** 47 tests; a headless run of every dashboard feed and tab after each change; a diff of every feed's output before and after; report numbers regenerated from code; re-runnable experiment scripts; and the live app clicked through in an incognito window, compared line by line with a local run.
 
 **New to me.**
 - **VLMs with structured output.** Getting Gemini to return objects, attributes and actions as JSON, then validating it and handling inconsistent observations (A, B).
@@ -221,4 +224,4 @@ Addressed in the final version, each with a test: **look-alikes** (identical obj
 Still open:
 1. Re-ID across visits is appearance-based: two identical F150s seen at different times merge. Next: ByteTrack within a visit; plate OCR and CLIP in pgvector across visits.
 2. No pixel-level perception: no YOLO, no CLIP search, and zones on real video come from pixels, not GPS. Gemini watches the clip from a YouTube link, so there are no local pixels, and the free host has no room for a detector. Next: YOLO + ByteTrack on every frame with Gemini only on new tracks (same `Detection`), CLIP in pgvector, zones from GPS and camera pose.
-3. Actions and feedback are simulated and per session. Next: a real payload API and per-site feedback storage.
+3. Actions, sensors and feedback are simulated and per session. Next: a real payload API, sensor feeds over MQTT that re-task the drone to unseen trips, and per-site feedback storage.

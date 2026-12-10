@@ -340,3 +340,83 @@ def test_partial_vehicle_match_never_guesses():
     b.run(parse_custom_frames("22:00 | parking lot | Silver Toyota Camry parked\n"
                               "22:30 | parking lot | Silver car parked"))   # 30 min later: too long to assume
     assert len(b.tracker.entities) == 2
+
+
+# --- site sensors fused with the drone's view ---------------------------------
+from drone_agent.simulator import parse_custom, random_sensors, scripted_sensors  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def fused():
+    a = SecurityAgent()
+    a.run(scripted_day(), scripted_sensors())
+    return a
+
+
+def test_sensor_verdicts_on_the_scripted_day(fused):
+    got = [(f"{e.ts:%H:%M}", e.zone, e.verdict) for e in fused.sensor_events]
+    assert got == [("00:01", "main gate", "confirmed"), ("02:29", "back fence", "confirmed"),
+                   ("02:33", "warehouse", "confirmed"), ("03:50", "back fence", "unverified"),
+                   ("07:45", "main gate", "confirmed"), ("14:31", "parking lot", "animal"),
+                   ("21:15", "garage", "unverified"), ("23:10", "parking lot", "clear")]
+    assert "parked Red Toyota Camry" in fused.sensor_events[-1].detail   # a parked car does not confirm motion
+
+
+def test_door_plus_person_in_view_is_a_confirmed_break_in(fused):
+    (a,) = alerts_by_rule(fused, "door_breach")
+    assert a.severity == "CRITICAL" and a.entity_id == "E2" and "Person in grey jacket" in a.message
+    inc = next(i for i in fused.incidents() if a in i.alerts)
+    assert [x.rule for x in inc.alerts] == ["intrusion", "door_breach"]   # same intruder, one incident
+
+
+def test_unseen_trips_send_the_drone_and_business_hours_only_log(fused):
+    door, motion = alerts_by_rule(fused, "door_unverified"), alerts_by_rule(fused, "motion_unverified")
+    assert [x.severity for x in door] == ["HIGH"] and [x.severity for x in motion] == ["MEDIUM"]
+    assert "fly to garage" in door[0].actions and door[0].frame_id == 0 and door[0].sensor == "garage door sensor"
+    assert not [x for x in fused.alerts if x.sensor and 7 <= x.ts.hour < 19]   # staff gate opening, dog: logs only
+    assert any("Business hours: logged only" in m for _, m in fused.logs)
+    assert len(fused.alerts) == 12 and len(fused.incidents()) == 9
+
+
+def test_trip_waits_two_minutes_for_the_drone():
+    frames, sensors = parse_custom("23:00 | garage | sensor: door opened\n"
+                                   "23:02 | garage | Person in red jacket near garage\n"   # 2 min later: in time
+                                   "23:10 | garage | sensor: door opened\n"
+                                   "23:13 | garage | Person in red jacket near garage")   # 3 min later: too late
+    assert len(frames) == 2 and [e.kind for e in sensors] == ["door", "door"]
+    a = SecurityAgent()
+    a.run(frames, sensors)
+    assert [e.verdict for e in a.sensor_events] == ["confirmed", "unverified"]
+    assert [x.rule for x in a.alerts if x.sensor] == ["door_breach", "door_unverified"]
+
+
+def test_motion_sensor_tripping_with_nothing_in_view_is_flagged():
+    lines = [f"22:{m:02d} | back fence | sensor: motion\n22:{m + 1:02d} | back fence | No activity at back fence"
+             for m in (0, 20, 40)]
+    a = SecurityAgent()
+    a.run(*parse_custom("\n".join(lines)))
+    assert [e.verdict for e in a.sensor_events] == ["clear"] * 3
+    (f,) = [x for x in a.alerts if x.sensor]
+    assert f.rule == "sensor_fault" and f.severity == "WARNING" and "3 times" in f.message
+
+
+def test_sensor_lines_do_not_change_frames_and_qa_reports_them(fused):
+    assert [f.frame_id for f in parse_custom_frames("23:00 | garage | sensor: motion\n23:01 | garage | Dog running")] == [1]
+    plain, empty = SecurityAgent(), SecurityAgent()
+    plain.run(scripted_day())
+    empty.run(scripted_day(), [])
+    assert len(plain.alerts) == len(empty.alerts) == 9 and plain.summary() == empty.summary()
+    assert "sensor" not in plain.summary()
+    ans = fused.ask("Was the garage door opened?").text
+    assert "21:15 door opened at garage" in ans and "no drone view" in ans
+    assert "checked 8 sensor trips" in fused.summary()
+
+
+def test_random_day_sensors_scale():
+    frames = random_day(2000, 7)
+    sensors = random_sensors(frames, 7)
+    a = SecurityAgent()
+    a.run(frames, sensors)
+    assert len(a.sensor_events) == len(sensors) > 100
+    assert all(e.verdict != "pending" for e in a.sensor_events)
+    assert len(a.index.sensor_events()) == len(sensors)

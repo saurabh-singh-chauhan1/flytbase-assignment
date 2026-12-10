@@ -56,14 +56,14 @@ Build a **Drone Security Analyst Agent**. A drone sits in a dock and monitors a 
 1. **Read the brief.** Extracted requirements, deliverables, grading and deadline.
 2. **Chose the stack.** Python + Streamlit, deployed on Streamlit Community Cloud, because it gives real pytest tests, free hosting and Python-native UI.
 3. **Wrote the spec and architecture** (`docs/spec-architecture.md`, `docs/architecture.png`).
-4. **Simulator** (`drone_agent/simulator.py`): zones, telemetry, the scripted day, the random day, and the custom-frame parser.
+4. **Simulator** (`drone_agent/simulator.py`): zones, telemetry, site sensors, the scripted day, the random day, and the custom-frame parser.
 5. **Analyzer** (`analyzer.py`): text to `Detection`.
 6. **Entity tracker** (`tracker.py`): re-ID, entries, visits, dwell, flagged.
-7. **Rules** (`rules.py`): 9 rules. Security: intrusion, tampering, returning suspect, loitering, night person, repeat vehicle, after-hours vehicle. Safety: low battery, altitude band.
+7. **Rules** (`rules.py`): 9 rules. Security: intrusion, tampering, returning suspect, loitering, night person, repeat vehicle, after-hours vehicle. Safety: low battery, altitude band. Sensor fusion: a door or motion sensor trip is checked against the drone's view of the zone within 2 minutes (confirmed break-in, drone sent to look, false trip, faulty sensor).
 8. **Index** (`index.py`): SQLite + FTS5, with query by object, colour, zone, time and text.
 9. **Agent** (`agent.py`): orchestration, log lines, alert dedup, one-sentence summary, Q&A router, `context()` for the LLM.
-10. **Tests** (`tests/test_agent.py`): 40 tests, all passing.
-11. **Dashboard** (`app.py`): Overview, Video + detections (real video: the clip plays beside what the agent saw at that moment, `video_player.py`), Frame replay with site map and Play/Pause, Index search, Ask the agent, How it works. Custom frames has ready-made scenarios. Verified with screenshots.
+10. **Tests** (`tests/test_agent.py`): 47 tests, all passing.
+11. **Dashboard** (`app.py`): Overview, Video + detections (real video: the clip plays beside what the agent saw at that moment, `video_player.py`), Frame replay with site map and Play/Pause, Sensors + drone (each sensor trip and the agent's verdict), Index search, Ask the agent, How it works. Custom frames has ready-made scenarios. Verified with screenshots.
 12. **Pushed to GitHub and deployed** on Streamlit Cloud.
 13. **Gemini integration** (`vlm.py`): video to JSON frames (response schema), `VLMAnalyzer`, grounded `llm_answer`, retry and fallback. Demo output cached in `data/demo_video.json`.
 14. **Report and video script** drafted (`docs/REPORT.md`, `docs/VIDEO_SCRIPT.md`).
@@ -76,14 +76,14 @@ Build a **Drone Security Analyst Agent**. A drone sits in a dock and monitors a 
 app.py                     Streamlit dashboard (entry point)
 video_player.py            synced player: clip + the agent's view of each moment
 drone_agent/
-  simulator.py             telemetry + frames (scripted / random / custom)
+  simulator.py             telemetry + frames + sensor trips (scripted / random / custom)
   analyzer.py              lexical text -> Detection
   vlm.py                   Gemini video -> frames, VLMAnalyzer, llm_answer
   tracker.py               entity memory (re-ID, visits, dwell, flagged)
-  rules.py                 alert rules + severities + recommendations
+  rules.py                 alert rules + sensor fusion rules + severities + recommendations
   index.py                 SQLite + FTS5 frame index
   agent.py                 SecurityAgent: process(), summary(), ask(), context()
-tests/test_agent.py        36 behaviour tests
+tests/test_agent.py        47 behaviour tests
 experiments/               ablation, VLM consistency, text-parser-vs-VLM scripts, RESULTS.md
 data/demo_video.json       cached Gemini output for the demo clip
 docs/                      this guide, report, video script, spec, architecture + screenshots

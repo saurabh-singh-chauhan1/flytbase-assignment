@@ -9,7 +9,7 @@ from datetime import datetime, time, timedelta
 from typing import Callable
 
 from .analyzer import Detection
-from .simulator import RESTRICTED_ZONES, Frame
+from .simulator import RESTRICTED_ZONES, Frame, SensorEvent
 from .tracker import Entity, Sighting
 
 NIGHT_START, NIGHT_END = time(22, 0), time(5, 0)
@@ -171,3 +171,55 @@ def make_rules(cfg: SiteConfig = SiteConfig()) -> list[Rule]:
 
 
 RULES: list[Rule] = make_rules()
+
+
+# ---- site sensors fused with the drone's view -------------------------------
+# A door contact or motion detector alone cannot tell a burglar from a fox, and the drone alone only sees where it
+# is. Each sensor trip is checked against the drone's view of the same zone within SENSOR_WINDOW (before or after).
+# The agent sets the verdict (confirmed: person or moving vehicle in view; animal; clear: the drone looked and saw
+# no one; unverified: the drone did not look in time), and judge_sensor turns it into an alert or a log line.
+SENSOR_WINDOW = timedelta(minutes=2)
+FALSE_TRIPS = 3  # a motion sensor that trips this often with nothing in view needs checking
+
+
+@dataclass(frozen=True)
+class SensorRule:
+    severity: str
+    cooldown: timedelta
+    actions: tuple[str, ...] = ()  # "{zone}" is filled in
+
+
+SENSOR_RULES: dict[str, SensorRule] = {
+    "door_breach": SensorRule("CRITICAL", timedelta(minutes=10), ("hover over subject", "spotlight on", "siren",
+                                                                  "SMS police + guard")),
+    "door_unseen": SensorRule("HIGH", timedelta(minutes=10), ("hover over {zone} exits", "SMS guard")),
+    "door_unverified": SensorRule("HIGH", timedelta(minutes=10), ("fly to {zone}", "record")),
+    "motion_unverified": SensorRule("MEDIUM", timedelta(minutes=10), ("fly to {zone}", "record")),
+    "sensor_fault": SensorRule("WARNING", timedelta(hours=24)),
+}
+
+
+def judge_sensor(ev: SensorEvent, subject: str | None, false_trips: int) -> tuple[str, str, str] | None:
+    """(rule, message, recommendation) for a sensor event whose verdict is set, or None when a log line is enough:
+    during business hours (staff open doors all day) and for motion the drone has confirmed (its own rules alert on
+    the subject)."""
+    hh, what = f"{ev.ts:%H:%M}", ev.what[:1].upper() + ev.what[1:]
+    if ev.kind == "motion" and ev.verdict == "clear" and false_trips >= FALSE_TRIPS:
+        return ("sensor_fault", f"{ev.sensor[:1].upper() + ev.sensor[1:]} tripped {false_trips} times today with nothing "
+                f"in view (latest {hh})", "Inspect the sensor (wind, plants, alignment) or lower its sensitivity; "
+                "the drone covers the zone meanwhile.")
+    if not after_hours(ev.ts):
+        return None
+    if ev.kind == "door":
+        if ev.verdict == "confirmed":
+            return ("door_breach", f"Break-in confirmed: {ev.what} at {ev.zone}, {hh}, and the drone sees {subject} there",
+                    "Sensor and camera agree: dispatch security and police now, keep the drone on the subject.")
+        if ev.verdict in ("clear", "animal"):
+            return ("door_unseen", f"{what} at {ev.zone}, {hh}, but the drone sees no one outside",
+                    "Someone may already be inside: send the guard to check, keep the drone over the exits.")
+        return ("door_unverified", f"{what} at {ev.zone}, {hh}, with no drone view of {ev.zone} within 2 min",
+                f"Send the drone to {ev.zone} to look before dispatching anyone.")
+    if ev.verdict == "unverified":
+        return ("motion_unverified", f"{what} at {ev.zone}, {hh}, with no drone view of {ev.zone} within 2 min",
+                f"Send the drone to {ev.zone} to look; treat it as unconfirmed until seen.")
+    return None

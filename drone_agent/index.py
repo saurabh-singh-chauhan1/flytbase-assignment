@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, frame_id INTEGER, rule TEXT, severity TEXT,
     entity_id TEXT, zone TEXT, message TEXT, recommendation TEXT, drone_id TEXT DEFAULT 'drone-1', actions TEXT
 );
+CREATE TABLE IF NOT EXISTS sensor_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, zone TEXT, kind TEXT, what TEXT, verdict TEXT, detail TEXT,
+    frame_id INTEGER, entity_id TEXT
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS frames_fts USING fts5(description, content='frames', content_rowid='frame_id');
 """
 
@@ -68,6 +72,11 @@ class FrameIndex:
             "INSERT INTO alerts(ts, frame_id, rule, severity, entity_id, zone, message, recommendation, drone_id, actions)"
             " VALUES (?,?,?,?,?,?,?,?,?,?)",
             (_iso(ts), frame_id, rule, severity, entity_id, zone, message, recommendation, drone_id, actions))
+
+    def add_sensor_event(self, ev) -> None:
+        self.conn.execute("INSERT INTO sensor_events(ts, zone, kind, what, verdict, detail, frame_id, entity_id)"
+                          " VALUES (?,?,?,?,?,?,?,?)",
+                          (_iso(ev.ts), ev.zone, ev.kind, ev.what, ev.verdict, ev.detail, ev.frame_id, ev.entity_id))
 
     def commit(self) -> None:
         self.conn.commit()
@@ -121,6 +130,9 @@ class FrameIndex:
 
     def events(self) -> list[dict]:
         return self._rows("SELECT * FROM events ORDER BY ts, id")
+
+    def sensor_events(self) -> list[dict]:
+        return self._rows("SELECT ts, zone, kind, what, verdict, detail, frame_id, entity_id FROM sensor_events ORDER BY ts, id")
 
     def frames(self) -> list[dict]:
         return self._rows("SELECT * FROM frames ORDER BY ts")

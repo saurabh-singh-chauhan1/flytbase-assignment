@@ -1,14 +1,17 @@
 """SecurityAgent: orchestrates analyze -> track -> index -> rules -> logs/alerts, plus summary and Q&A."""
 from __future__ import annotations
 
+import bisect
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from .analyzer import Analyzer, Detection
 from .index import FrameIndex
-from .rules import SEVERITY_ORDER, Rule, RuleContext, SiteConfig, make_rules
-from .simulator import ZONES, Frame
+from .rules import (SENSOR_RULES, SENSOR_WINDOW, SEVERITY_ORDER, Rule, RuleContext, SiteConfig, after_hours,
+                    judge_sensor, make_rules)
+from .simulator import ZONES, Frame, SensorEvent
 from .tracker import SAME_VISIT_GAP, EntityTracker
 
 VERBS = {
@@ -49,6 +52,7 @@ class Alert:
     zone: str
     drone_id: str = "drone-1"
     actions: tuple[str, ...] = ()  # drone / dispatch commands (simulated)
+    sensor: str | None = None      # site sensor that raised it, e.g. "warehouse door sensor"
 
     def __str__(self) -> str:
         return f"[{self.severity}] {self.message}"
@@ -60,6 +64,29 @@ class FrameResult:
     detections: list[Detection] = field(default_factory=list)
     logs: list[str] = field(default_factory=list)
     alerts: list[Alert] = field(default_factory=list)
+
+
+@dataclass
+class _View:
+    """The drone's latest look at a zone: what a sensor trip there is checked against."""
+    frame: Frame
+    res: FrameResult
+    seen: list  # (Detection, Entity) pairs
+
+
+VERDICT_RANK = {"unverified": 0, "clear": 1, "animal": 2, "confirmed": 3}
+VERDICT_TEXT = {"confirmed": "confirmed by the drone", "animal": "explained by an animal", "clear": "nothing in view",
+                "unverified": "no drone view in time", "pending": "waiting for the drone"}
+
+
+@dataclass
+class _Check:
+    """A sensor trip waiting (at most SENSOR_WINDOW) for the drone's view of its zone."""
+    ev: SensorEvent
+    verdict: str = "unverified"
+    view: _View | None = None
+    ent: object = None
+    detail: str = ""
 
 
 # Alerts on the same subject closer than this are one incident. It must exceed the rules' 30-min cooldown, or an
@@ -116,10 +143,15 @@ class SecurityAgent:
         self.alerts: list[Alert] = []
         self.logs: list[tuple[datetime, str]] = []
         self.frames: list[Frame] = []
+        self.sensor_events: list[SensorEvent] = []
         self._last_fired: dict[tuple, datetime] = {}
+        self._views: dict[str, _View] = {}      # zone -> drone's latest look at it
+        self._pending: list[_Check] = []        # sensor trips still waiting for a look
+        self._false_trips: dict[str, int] = {}  # sensor -> trips with nothing in view
 
     # ------------------------------------------------------------------ ingest
     def process(self, frame: Frame) -> FrameResult:
+        self._expire_sensors(frame.ts)
         res = FrameResult(frame)
         self.frames.append(frame)
         dets = (self.analyzer.analyze_frame(frame) if hasattr(self.analyzer, "analyze_frame")
@@ -127,9 +159,11 @@ class SecurityAgent:
         res.detections = dets
         self.index.add_frame(frame, self.analyzer.name, len(dets))
         zone, hhmm, drone = frame.telemetry.zone, frame.ts.strftime("%H:%M"), frame.telemetry.drone_id
+        seen = []
 
         for det in dets:
             ent, is_new, prev = self.tracker.observe(det, frame.ts, frame.frame_id, zone, drone)
+            seen.append((det, ent))
             note = self.tracker.note
             self.index.add_detection(frame, det, ent.entity_id)
             # log only meaningful changes: new object, action change, zone change, or re-appearance
@@ -159,6 +193,17 @@ class SecurityAgent:
         for rule in self.rules:
             if rule.kind == "frame":
                 self._eval(rule, ctx, None, res)
+        # this frame is the drone's look at its zone: settle sensor trips there that were waiting for one
+        self._views[zone] = view = _View(frame, res, seen)
+        waiting = []
+        for chk in self._pending:
+            if chk.ev.zone == zone and frame.ts - chk.ev.ts <= SENSOR_WINDOW:
+                self._apply_view(chk, view)
+                if chk.verdict == "confirmed":
+                    self._resolve(chk)
+                    continue
+            waiting.append(chk)
+        self._pending = waiting
         self.index.commit()
         return res
 
@@ -168,23 +213,115 @@ class SecurityAgent:
             return False
         # detection rules: one cooldown per object, whichever drone sees it; frame rules: one per drone
         key = (rule.name, entity_id or ctx.zone) if rule.kind == "detection" else (rule.name, ctx.frame.telemetry.drone_id)
-        last = self._last_fired.get(key)
-        if last is not None and ctx.frame.ts - last < rule.cooldown:
-            return False
-        self._last_fired[key] = ctx.frame.ts
         msg, rec = out
-        a = Alert(ctx.frame.ts, ctx.frame.frame_id, rule.name, rule.severity, msg, rec, entity_id, ctx.zone,
-                  ctx.frame.telemetry.drone_id, rule.actions)
-        self.alerts.append(a)
-        res.alerts.append(a)
-        self.index.add_alert(a.ts, a.frame_id, a.rule, a.severity, entity_id, a.zone, msg, rec,
-                             a.drone_id, "; ".join(a.actions))
-        if ctx.entity is not None and rule.severity in ("CRITICAL", "HIGH"):
-            ctx.entity.flagged = True
+        return self._raise(rule.name, rule.severity, rule.cooldown, key, ctx.frame.ts, ctx.frame.frame_id, msg, rec,
+                           ctx.entity, ctx.zone, ctx.frame.telemetry.drone_id, rule.actions, res)
+
+    def _raise(self, name: str, severity: str, cooldown: timedelta, key: tuple, ts: datetime, frame_id: int, msg: str,
+               rec: str, entity, zone: str, drone: str, actions: tuple[str, ...], res: FrameResult | None,
+               sensor: str | None = None) -> bool:
+        last = self._last_fired.get(key)
+        if last is not None and ts - last < cooldown:
+            return False
+        self._last_fired[key] = ts
+        a = Alert(ts, frame_id, name, severity, msg, rec, entity.entity_id if entity else None, zone, drone, actions, sensor)
+        bisect.insort(self.alerts, a, key=lambda x: x.ts)  # a sensor alert can be settled after later frames
+        if res is not None:
+            res.alerts.append(a)
+        self.index.add_alert(a.ts, a.frame_id, a.rule, a.severity, a.entity_id, a.zone, msg, rec, a.drone_id,
+                             "; ".join(a.actions))
+        if entity is not None and severity in ("CRITICAL", "HIGH"):
+            entity.flagged = True
         return True
 
-    def run(self, frames: list[Frame]) -> list[FrameResult]:
-        return [self.process(f) for f in frames]
+    # ------------------------------------------------------------------ site sensors
+    def process_sensor(self, ev: SensorEvent) -> None:
+        """A door contact or motion detector tripped: check it against the drone's view of that zone, from up to
+        SENSOR_WINDOW before (the drone's last look) to SENSOR_WINDOW after (the next frame there)."""
+        self._expire_sensors(ev.ts)
+        self.sensor_events.append(ev)
+        chk = _Check(ev)
+        view = self._views.get(ev.zone)
+        if view is not None and abs(ev.ts - view.frame.ts) <= SENSOR_WINDOW:
+            self._apply_view(chk, view)
+        if chk.verdict == "confirmed":
+            self._resolve(chk)
+        else:
+            self._pending.append(chk)
+        self.index.commit()
+
+    @staticmethod
+    def _apply_view(chk: _Check, view: _View) -> None:
+        moving = [e for d, e in view.seen if d.category == "person" or (d.category == "vehicle" and d.action != "parked")]
+        animals = [e for d, e in view.seen if d.category == "animal"]
+        if moving:
+            verdict, ent, detail = "confirmed", moving[0], f"drone sees {moving[0].label}"
+        elif animals:
+            verdict, ent, detail = "animal", animals[0], f"drone sees {animals[0].label}"
+        else:
+            parked = [e.label for _, e in view.seen]
+            verdict, ent, detail = "clear", None, ("drone sees only parked " + ", ".join(parked)) if parked else "drone saw no one"
+        if VERDICT_RANK[verdict] > VERDICT_RANK[chk.verdict]:
+            chk.verdict, chk.view, chk.ent, chk.detail = verdict, view, ent, detail
+
+    def _expire_sensors(self, now: datetime) -> None:
+        if not self._pending:
+            return
+        waiting = []
+        for chk in self._pending:
+            if now - chk.ev.ts > SENSOR_WINDOW:
+                self._resolve(chk)
+            else:
+                waiting.append(chk)
+        self._pending = waiting
+
+    def flush_sensors(self) -> None:
+        """End of stream: settle every sensor trip still waiting for the drone."""
+        for chk in self._pending:
+            self._resolve(chk)
+        self._pending = []
+        self.index.commit()
+
+    def _resolve(self, chk: _Check) -> None:
+        ev = chk.ev
+        ev.verdict, ev.detail = chk.verdict, chk.detail or "no drone view of the zone within 2 min"
+        ev.frame_id = chk.view.frame.frame_id if chk.view else None
+        ev.entity_id = chk.ent.entity_id if chk.ent else None
+        if ev.verdict == "clear" and ev.kind == "motion":
+            self._false_trips[ev.sensor] = self._false_trips.get(ev.sensor, 0) + 1
+        out = judge_sensor(ev, chk.ent.label if chk.ent else None, self._false_trips.get(ev.sensor, 0))
+        tail = {"confirmed": f"confirmed, {ev.detail}", "animal": f"explained, {ev.detail}",
+                "clear": ev.detail + (", likely a false trip" if ev.kind == "motion" else ""),
+                "unverified": ev.detail}[ev.verdict]
+        msg = f"Sensor: {ev.label}, {ev.ts:%H:%M}: {tail}{f' (frame {ev.frame_id})' if ev.frame_id else ''}."
+        if out is None and not after_hours(ev.ts):
+            msg += " Business hours: logged only."
+        bisect.insort(self.logs, (ev.ts, msg), key=lambda x: x[0])
+        if chk.view is not None:
+            chk.view.res.logs.append(msg)
+        self.index.add_event(ev.ts, ev.frame_id, ev.entity_id, "sensor", msg)
+        self.index.add_sensor_event(ev)
+        if out:
+            rule, text, rec = out
+            spec = SENSOR_RULES[rule]
+            drone = (chk.view.frame.telemetry.drone_id if chk.view else
+                     self.frames[-1].telemetry.drone_id if self.frames else "drone-1")
+            self._raise(rule, spec.severity, spec.cooldown, (rule, ev.sensor), ev.ts, ev.frame_id or 0, text, rec,
+                        chk.ent, ev.zone, drone, tuple(a.format(zone=ev.zone) for a in spec.actions),
+                        chk.view.res if chk.view else None, sensor=ev.sensor)
+
+    def run(self, frames: list[Frame], sensors: list[SensorEvent] | None = None) -> list[FrameResult]:
+        """Process frames in order, with sensor trips merged in by time (a trip at the same time as a frame first)."""
+        evs, k, out = sorted(sensors or [], key=lambda e: e.ts), 0, []
+        for f in frames:
+            while k < len(evs) and evs[k].ts <= f.ts:
+                self.process_sensor(evs[k])
+                k += 1
+            out.append(self.process(f))
+        for ev in evs[k:]:
+            self.process_sensor(ev)
+        self.flush_sensors()
+        return out
 
     # ------------------------------------------------------------------ incidents
     @property
@@ -199,12 +336,13 @@ class SecurityAgent:
         last_of: dict[str, Incident] = {}
         multi = len(self.drones) > 1
         for a in sorted(self.alerts, key=lambda a: a.ts):
-            key = a.entity_id or f"drone:{a.drone_id}"
+            key = a.entity_id or (f"sensor:{a.sensor}" if a.sensor else f"drone:{a.drone_id}")
             inc = open_.get(key)
             if inc is None or a.ts - inc.end > gap:
                 ent = self.tracker.entities.get(a.entity_id) if a.entity_id else None
                 prior = last_of.get(key)
-                subject = ent.label if ent else (f"Drone {a.drone_id}" if multi else "Drone")
+                subject = (ent.label if ent else a.sensor[:1].upper() + a.sensor[1:] if a.sensor else
+                           f"Drone {a.drone_id}" if multi else "Drone")
                 inc = Incident(f"INC{len(out) + 1}", subject, a.entity_id,
                                related=prior.incident_id if prior else None)
                 out.append(inc)
@@ -235,8 +373,14 @@ class SecurityAgent:
         def n_of(n: int, word: str) -> str:
             return f"{n} {word}{'s' if n != 1 else ''}"
         inc = f" in {n_of(len(self.incidents()), 'incident')}" if self.alerts else ""
+        sens = ""
+        if self.sensor_events:
+            vs = Counter(e.verdict for e in self.sensor_events)
+            parts = [f"{vs[v]} {VERDICT_TEXT[v]}" for v in ("confirmed", "unverified", "clear", "animal") if vs[v]]
+            sens = (f", checked {n_of(len(self.sensor_events), 'sensor trip')} against the drone's view "
+                    f"({', '.join(parts)})")
         return (f"Between {span} the drone indexed {n_of(len(self.frames), 'frame')} and tracked "
-                f"{n_of(len(ents), 'unique object')}{detail}, raising {n_of(len(self.alerts), 'alert')}{inc}{crit}.")
+                f"{n_of(len(ents), 'unique object')}{detail}{sens}, raising {n_of(len(self.alerts), 'alert')}{inc}{crit}.")
 
     # ------------------------------------------------------------------ memory for LLM grounding
     def context(self, max_lines: int = 250) -> str:
@@ -247,6 +391,9 @@ class SecurityAgent:
             out.append(f"- {e.entity_id} {e.label} ({e.category}); entries={e.entries}; flagged={e.flagged}; sightings: {path}")
         out.append("ALERTS:")
         out += [f"- {a.ts:%H:%M} frame {a.frame_id} {a.drone_id} [{a.severity}] {a.message}" for a in self.alerts]
+        if self.sensor_events:
+            out.append("SENSOR TRIPS (door contacts / motion detectors, checked against the drone's view):")
+            out += [f"- {e.ts:%H:%M} {e.label}: {e.verdict_text}" for e in self.sensor_events]
         out.append("EVENT LOG:")
         out += [f"- {m}" for _, m in self.logs]
         out.append("FRAMES:")
@@ -298,6 +445,22 @@ class SecurityAgent:
                      f"({len(i.alerts)} alert{'s' if len(i.alerts) != 1 else ''}"
                      f"{', follows ' + i.related if i.related else ''}). Recommend: {i.top.recommendation}" for i in incs]
             return Answer(f"{len(incs)} incident(s) from {len(self.alerts)} alerts:\n" + "\n".join(lines), intent="incidents")
+
+        if re.search(r"\bsensors?\b|\bmotion\b|\bdoors? (?:was |were )?open", ql):
+            evs = self.sensor_events
+            if win:
+                evs = [e for e in evs if win[0] <= e.ts <= win[1]]
+            zone_q = next((z for z in ZONES if z in ql), None)
+            if zone_q:
+                evs = [e for e in evs if e.zone == zone_q]
+            if "night" in ql:
+                evs = [e for e in evs if e.ts.hour >= 22 or e.ts.hour < 5]
+            if not evs:
+                return Answer("No sensor trips match that." if self.sensor_events else "This feed has no site sensors.",
+                              intent="sensors")
+            lines = [f"- {e.ts:%H:%M} {e.label}: {e.verdict_text}" for e in evs[:50]]
+            return Answer(f"{len(evs)} sensor trip(s), each checked against the drone's view:\n" + "\n".join(lines),
+                          intent="sensors")
 
         if re.search(r"\balert|alarm|threat|suspicious|concern|risk", ql):
             rows = [a for a in self.index.alerts()]
