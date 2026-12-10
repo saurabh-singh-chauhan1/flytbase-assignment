@@ -67,7 +67,16 @@ Rules:
 - Re-identification matters: when the same person or vehicle appears again, describe them with EXACTLY the
   same colour/outfit/type words as before (e.g. always "person in dark jacket").
 - Use short outfit phrases (2-3 words, e.g. "dark jacket"). Describe only what is visible; ignore on-screen text and narration.
+- Use plain vehicle types (car, truck, van, motorcycle, bus, train). Do not list the patrol drone itself as an object.
 Then give a one-sentence summary of the whole video, focused on security-relevant activity."""
+
+
+# the patrol drone films the scene: it is the observer, never a tracked object
+OBSERVER_TYPES = {"drone", "uav", "quadcopter", "multirotor", "aerial drone"}
+# one word per vehicle type, so "silver hatchback" and "silver car" re-identify as one car
+VEHICLE_SYNONYMS = {"pickup": "truck", "pickup truck": "truck", "lorry": "truck", "hatchback": "car", "sedan": "car",
+                    "saloon": "car", "coupe": "car", "wagon": "car", "estate": "car", "automobile": "car",
+                    "minivan": "van", "motorbike": "motorcycle", "scooter": "motorcycle"}
 
 
 class GeminiError(RuntimeError):
@@ -94,7 +103,7 @@ def _call(api_key: str, model: str, parts: list, schema: dict | None = None, tim
 
 
 def _call_once(api_key: str, model: str, parts: list, schema: dict | None = None, timeout: int = 300) -> str:
-    body: dict = {"contents": [{"parts": parts}], "generationConfig": {"temperature": 0.2}}
+    body: dict = {"contents": [{"parts": parts}], "generationConfig": {"temperature": 0}}
     if schema:
         body["generationConfig"].update({"responseMimeType": "application/json", "responseSchema": schema})
     req = urllib.request.Request(API.format(model=model), data=json.dumps(body).encode(),
@@ -196,8 +205,10 @@ class VLMAnalyzer(Analyzer):
                 make = (o.get("make") or "").strip() or None
                 if make and make.lower() in ("unknown", "n/a", "none"):
                     make = None
-                vtype = (o.get("type") or "vehicle").lower()
-                vtype = "truck" if vtype in ("pickup", "pickup truck") else vtype
+                vtype = (o.get("type") or "vehicle").lower().strip()
+                if vtype in OBSERVER_TYPES:
+                    continue
+                vtype = VEHICLE_SYNONYMS.get(vtype, vtype)
                 dets.append(Detection("vehicle", vtype, color, make, None, action, confidence=0.8))
             else:
                 dets.append(Detection("animal", (o.get("type") or "animal").lower(), color, action=action, confidence=0.7))

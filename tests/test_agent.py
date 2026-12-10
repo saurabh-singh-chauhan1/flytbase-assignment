@@ -289,3 +289,40 @@ def test_site_config_tunes_thresholds(agent):
     strict.run(scripted_day())
     assert not [x for x in strict.alerts if x.rule in ("loitering", "repeat_vehicle")]
     assert alerts_by_rule(agent, "loitering") and alerts_by_rule(agent, "repeat_vehicle")  # default config fires both
+
+
+def test_hands_on_a_lock_is_tampering():
+    for text in ("Person in black hoodie touching gate lock", "Man forcing the padlock", "Person cutting the chain"):
+        (d,) = Analyzer().analyze(text)
+        assert d.action == "tampering", text
+    (d,) = Analyzer().analyze("Person in blue uniform opening main gate")  # staff opening the gate is not tampering
+    assert d.action == "opening"
+
+
+def test_custom_frames_any_order_and_bad_times():
+    frames = parse_custom_frames("14:30 | garage | White van parked\n02:10 | back fence | Person climbing fence\n"
+                                 "00:05 | main gate | Person in black hoodie standing")
+    assert [f.ts.strftime("%H:%M") for f in frames] == ["00:05", "02:10", "14:30"]
+    assert [f.frame_id for f in frames] == [1, 2, 3]
+    a = SecurityAgent()
+    a.run(frames)
+    assert a.summary().startswith("Between 00:05-14:30")
+    for bad in ("25:00 | garage | van", "ab:cd | garage | van", "12:00 | garage"):
+        with pytest.raises(ValueError):
+            parse_custom_frames(bad)
+
+
+def test_vlm_ignores_patrol_drone_and_merges_car_synonyms():
+    """A promo clip: Gemini listed the patrol drone itself, and one silver car as both 'car' and 'hatchback'."""
+    from drone_agent.vlm import VLMAnalyzer, video_to_frames
+    video = {"summary": "x", "frames": [
+        {"t": "00:26", "zone": "warehouse", "description": "Orange drone passing over silver car",
+         "objects": [{"category": "vehicle", "type": "drone", "color": "orange", "action": "passing"},
+                     {"category": "vehicle", "type": "car", "color": "silver", "action": "parked"}]},
+        {"t": "00:33", "zone": "perimeter road", "description": "Silver hatchback parked",
+         "objects": [{"category": "vehicle", "type": "hatchback", "color": "silver", "action": "parked"}]},
+    ]}
+    a = SecurityAgent(analyzer=VLMAnalyzer())
+    a.run(video_to_frames(video, datetime(2026, 12, 8, 23, 58)))
+    assert [e.label for e in a.tracker.entities.values()] == ["Silver car"]
+    assert a.summary().startswith("Between 23:58:26-23:58:33")

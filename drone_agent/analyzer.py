@@ -62,7 +62,13 @@ class Detection:
         return f"{self.category}:{self.color or '?'}:{self.make or '?'}:{self.model or '?'}:{self.obj_type}"
 
 
+# "touching gate lock", "forcing the padlock", "cutting the chain": hands on a lock is tampering
+TAMPER = re.compile(r"\b(?:touch|forc|pry|prying|pick|break|cut|fiddl|jiggl|mess|yank|kick)\w*\b.*\b(?:lock|padlock|latch|chain)s?\b", re.I)
+
+
 def _find_action(text: str) -> str | None:
+    if TAMPER.search(text):
+        return "tampering"
     best, pos, blen = None, 10**9, 0
     for k, v in ACTIONS.items():
         i = text.find(k)

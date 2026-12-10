@@ -166,7 +166,12 @@ def parse_custom_frames(text: str, day: datetime = DAY) -> list[Frame]:
         parts = [p.strip() for p in line.split("|")]
         if len(parts) < 3:
             raise ValueError(f"Bad line (need 'HH:MM | zone | description'): {line!r}")
-        h, m = map(int, parts[0].split(":")[:2])
+        try:
+            h, m = map(int, parts[0].split(":")[:2])
+        except ValueError:
+            raise ValueError(f"Bad time (need HH:MM): {line!r}") from None
+        if not (0 <= h < 24 and 0 <= m < 60):
+            raise ValueError(f"Bad time (need 00:00-23:59): {line!r}")
         zone = parts[1].lower()
         extras = dict(p.split("=", 1) for p in parts[3:] if "=" in p)
         drone = extras.get("drone", "drone-1").strip() or "drone-1"
@@ -174,4 +179,8 @@ def parse_custom_frames(text: str, day: datetime = DAY) -> list[Frame]:
         alt = float(extras.get("alt", 40))
         ts = day + timedelta(hours=h, minutes=m)
         frames.append(Frame(len(frames) + 1, ts, _telemetry(ts, zone, battery, alt, rng, drone), parts[2]))
+    # lines may be typed in any order: process them in time order, within one day
+    frames.sort(key=lambda f: f.ts)
+    for i, f in enumerate(frames, 1):
+        f.frame_id = i
     return frames

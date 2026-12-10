@@ -218,7 +218,9 @@ class SecurityAgent:
             return "No frames processed yet."
         ents = list(self.tracker.entities.values())
         vehicles = [e for e in ents if e.category == "vehicle"]
-        span = f"{self.frames[0].ts:%H:%M}-{self.frames[-1].ts:%H:%M}"
+        t0, t1 = min(f.ts for f in self.frames), max(f.ts for f in self.frames)
+        fmt = "%H:%M:%S" if t0.replace(second=0) == t1.replace(second=0) and t0 != t1 else "%H:%M"
+        span = f"{t0:{fmt}}-{t1:{fmt}}"
         # breakdown covers every category, so it always adds up to the dashboard's "Unique objects" count
         counts: dict[str, int] = {}
         for e in ents:

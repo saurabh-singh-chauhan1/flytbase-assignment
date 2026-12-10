@@ -106,7 +106,8 @@ with st.sidebar:
         seed = st.number_input("Seed", 0, 9999, 7)
         drones = st.slider("Drones", 1, 3, 1, help="Frames alternate between drones; each has its own battery.")
     if source == "Custom frames (your input)":
-        custom = st.text_area("Frames", DEFAULT_CUSTOM, height=260)
+        custom = st.text_area("Frames", DEFAULT_CUSTOM, height=260,
+                              help="One line per frame, in any order: they are sorted by time within one day.")
     with st.expander("Site thresholds"):
         st.caption("Per-site config. Tune it after marking false alarms in the Incidents view.")
         cfg = SiteConfig(loiter_min=st.slider("Loitering minutes", 1, 15, 3),
@@ -223,6 +224,8 @@ with tab_over:
     if det_rows:
         df = pd.DataFrame(det_rows)
         df["ts"] = pd.to_datetime(df["ts"])
+        names = {eid: e.label for eid, e in agent.tracker.entities.items()}
+        df["label"] = df["entity_id"].map(names).fillna(df["label"])
         fig = px.scatter(df, x="ts", y="label", color="category", hover_data=["zone", "action", "frame_id"],
                          color_discrete_map={"vehicle": "#4F8CFF", "person": "#FF8C42", "animal": "#7BD389"})
         for a in alerts:
