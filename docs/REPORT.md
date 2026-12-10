@@ -195,6 +195,8 @@ Perception is the expensive part: the pipeline takes about 0.16 ms per frame, wh
 | LLM context | Bounded memory dump | Hierarchical summaries (minute, hour, day) + retrieval |
 | Alerts | In-process rules, grouped into incidents | Stream processor, per-site configs, incidents pushed to app/SMS/drone |
 
+Alerts never wait for an LLM. The rules run on detector output, and the LLM sits beside the pipeline: it answers questions on demand and writes summaries in the background.
+
 ## AI tool usage
 
 **Tools.** I used Claude Code in two sessions:
@@ -247,10 +249,11 @@ It wrote most of the code and documents: spec draft, simulator, analyzer, tracke
 
 Addressed in this version: grouping alerts into incidents (Experiment C), and attaching attribute-less detections to a recent entity (Experiment E).
 
-1. Re-ID is still appearance-based. Two people in similar clothes merge, and when two people share a zone the 2-minute association can attach an anonymous detection to the wrong one. Next: plate OCR plus CLIP embeddings in pgvector.
+1. Re-ID is still appearance-based. Two people in similar clothes merge, and so do two identical blue F150s. When two people share a zone, the 2-minute association can attach an anonymous detection to the wrong one. Next: ByteTrack IDs to link frames within a visit, and plate OCR plus CLIP embeddings in pgvector to match across visits. Below a match threshold, the object becomes a new entity instead of merging.
 2. The text parser has vocabulary gaps (train, "moving"; Experiment D). Next: rely on VLM structured output, or grow the vocabulary from VLM output across many clips, not one.
 3. Zones on real video are guessed from pixels. Next: derive them from drone GPS and camera pose.
-4. Batch clip analysis. Next: a streaming loop that calls the VLM only on motion or new objects, and re-caching the demo clip with the fixed schema.
+4. Batch clip analysis. Next: hybrid perception. YOLO + ByteTrack run on every frame and give boxes, detector confidence and track IDs. Gemini is called on a crop only when a new track appears or a track enters a restricted zone. Both emit the same `Detection`, so the tracker, rules and index stay unchanged. Also: re-cache the demo clip with the fixed schema.
 5. Semantic search: "frames like this" via CLIP.
 6. Operator feedback on incidents to tune per-site thresholds (cooldowns, incident gap).
 7. Actions: drone spotlight, speaker, follow; SMS or app push.
+8. One drone. Next: a `drone_id` on every frame, detection and alert, so one intruder seen by two drones forms one incident.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from html import escape as esc
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -120,10 +121,10 @@ if not frames:
 st.markdown("# Drone Security Analyst Agent")
 video = st.session_state.get("video") if source == "Real video (Gemini VLM)" else None
 if video:
-    st.markdown(f"<div class='summary'>🎥 <b>AI video summary ({video.get('model', 'Gemini')}):</b> {video['summary']}</div>",
+    st.markdown(f"<div class='summary'>🎥 <b>AI video summary ({video.get('model', 'Gemini')}):</b> {esc(video['summary'])}</div>",
                 unsafe_allow_html=True)
     st.write("")
-st.markdown(f"<div class='summary'>🧠 <b>Agent summary:</b> {agent.summary()}</div>", unsafe_allow_html=True)
+st.markdown(f"<div class='summary'>🧠 <b>Agent summary:</b> {esc(agent.summary())}</div>", unsafe_allow_html=True)
 st.write("")
 incidents = agent.incidents()
 c = st.columns(7)
@@ -157,9 +158,9 @@ with tab_over:
                 follows = f" · follows {i.related}" if i.related else ""
                 st.markdown(
                     f"<div class='alert-card' style='--c:{col}'>"
-                    f"<span class='t'>{i.incident_id} · {span} · {i.subject} · {n} alert{'s' if n != 1 else ''}{follows}</span><br>"
-                    f"<b style='color:{col}'>{i.severity}</b> {t.message}"
-                    f"<div class='rec'>→ {t.recommendation}</div></div>", unsafe_allow_html=True)
+                    f"<span class='t'>{i.incident_id} · {span} · {esc(i.subject)} · {n} alert{'s' if n != 1 else ''}{follows}</span><br>"
+                    f"<b style='color:{col}'>{i.severity}</b> {esc(t.message)}"
+                    f"<div class='rec'>→ {esc(t.recommendation)}</div></div>", unsafe_allow_html=True)
                 if n > 1:
                     with st.expander(f"{n} alerts in {i.incident_id}"):
                         for a in i.alerts:
@@ -171,13 +172,13 @@ with tab_over:
             st.markdown(
                 f"<div class='alert-card' style='--c:{SEV_COLOR[a.severity]}'>"
                 f"<span class='t'>{a.ts:%H:%M} · frame {a.frame_id} · {a.rule}</span><br>"
-                f"<b style='color:{SEV_COLOR[a.severity]}'>{a.severity}</b> {a.message}"
-                f"<div class='rec'>→ {a.recommendation}</div></div>", unsafe_allow_html=True)
+                f"<b style='color:{SEV_COLOR[a.severity]}'>{a.severity}</b> {esc(a.message)}"
+                f"<div class='rec'>→ {esc(a.recommendation)}</div></div>", unsafe_allow_html=True)
     with right:
         st.subheader("Event log")
         box = st.container(height=520)
         for ts, msg in agent.logs[-500:]:
-            box.markdown(f"<div class='log-line'>{msg}</div>", unsafe_allow_html=True)
+            box.markdown(f"<div class='log-line'>{esc(msg)}</div>", unsafe_allow_html=True)
 
     st.subheader("Activity timeline")
     det_rows = agent.index.query_detections(limit=100000)
@@ -247,11 +248,11 @@ with tab_replay:
             st.caption("Nothing detected.")
         st.markdown("**Agent log**")
         for msg in r.logs or ["(no change)"]:
-            st.markdown(f"<div class='log-line'>{msg}</div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='log-line'>{esc(msg)}</div>", unsafe_allow_html=True)
         st.markdown("**Alerts raised on this frame**")
         for al in r.alerts or []:
             st.markdown(f"<div class='alert-card' style='--c:{SEV_COLOR[al.severity]}'><b style='color:{SEV_COLOR[al.severity]}'>"
-                        f"{al.severity}</b> {al.message}<div class='rec'>→ {al.recommendation}</div></div>", unsafe_allow_html=True)
+                        f"{al.severity}</b> {esc(al.message)}<div class='rec'>→ {esc(al.recommendation)}</div></div>", unsafe_allow_html=True)
         if not r.alerts:
             st.caption("None.")
         so_far = [x for x in alerts if x.frame_id <= f.frame_id]
