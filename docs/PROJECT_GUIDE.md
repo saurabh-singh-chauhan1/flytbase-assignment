@@ -59,10 +59,10 @@ Build a **Drone Security Analyst Agent**. A drone sits in a dock and monitors a 
 4. **Simulator** (`drone_agent/simulator.py`): zones, telemetry, site sensors, the scripted day, the random day, and the custom-frame parser.
 5. **Analyzer** (`analyzer.py`): text to `Detection`.
 6. **Entity tracker** (`tracker.py`): re-ID, entries, visits, dwell, flagged.
-7. **Rules** (`rules.py`): 9 rules. Security: intrusion, tampering, returning suspect, loitering, night person, repeat vehicle, after-hours vehicle. Safety: low battery, altitude band. Sensor fusion: a door or motion sensor trip is checked against the drone's view of the zone within 2 minutes (confirmed break-in, drone sent to look, false trip, faulty sensor).
+7. **Rules** (`rules.py`): 9 rules. Security: intrusion, tampering, returning suspect, loitering, night person (not for uniformed police or security), repeat vehicle, after-hours vehicle. Safety: low battery, altitude band. Sensor fusion: a door or motion sensor trip is checked against the drone's view of the zone within 2 minutes (confirmed break-in, drone sent to look, false trip, faulty sensor).
 8. **Index** (`index.py`): SQLite + FTS5, with query by object, colour, zone, time and text.
 9. **Agent** (`agent.py`): orchestration, log lines, alert dedup, one-sentence summary, Q&A router, `context()` for the LLM.
-10. **Tests** (`tests/test_agent.py`): 49 tests, all passing.
+10. **Tests** (`tests/test_agent.py`): 50 tests, all passing.
 11. **Dashboard** (`app.py`): Overview, Video + detections (real video, by default a Skydio X10 clip: the clip plays with YOLO + ByteTrack boxes beside what the agent saw at that moment, `video_player.py`; boxes from `tools/yolo_boxes.py`), Frame replay with site map and Play/Pause, Sensors + drone (each sensor trip and the agent's verdict), Index search, Ask the agent, How it works. Custom frames has ready-made scenarios. Verified with screenshots.
 12. **Pushed to GitHub and deployed** on Streamlit Cloud.
 13. **Gemini integration** (`vlm.py`): video to JSON frames (response schema), `VLMAnalyzer`, grounded `llm_answer`, retry and fallback. Demo output cached in `data/demo_video.json`.
@@ -83,7 +83,7 @@ drone_agent/
   rules.py                 alert rules + sensor fusion rules + severities + recommendations
   index.py                 SQLite + FTS5 frame index
   agent.py                 SecurityAgent: process(), summary(), ask(), context()
-tests/test_agent.py        49 behaviour tests
+tests/test_agent.py        50 behaviour tests
 tools/yolo_boxes.py        offline YOLO11 + ByteTrack -> data/yolo/<id>.json (boxes only, not the video)
 experiments/               ablation, VLM consistency, text-parser-vs-VLM scripts, RESULTS.md
 data/demo_video.json       cached Gemini output for the demo clip

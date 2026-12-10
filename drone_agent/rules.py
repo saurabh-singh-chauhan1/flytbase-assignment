@@ -4,6 +4,7 @@ Each rule is a small function over a RuleContext. Add a rule by appending to RUL
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Callable
@@ -65,10 +66,19 @@ def after_hours(t: datetime) -> bool:
     return not (BUSINESS_START <= tt < BUSINESS_END)
 
 
+# Uniformed police / security on site are responders, not suspects: being there at night or
+# standing still is their job. Intrusion and tampering still fire, since a uniform can be faked.
+RESPONDER = re.compile(r"\b(police|security|guard|officer|patrol|sheriff|deputy|trooper)s?\b", re.I)
+
+
+def is_responder(det: Detection) -> bool:
+    return det.category == "person" and bool(RESPONDER.search(det.attributes.get("outfit") or ""))
+
+
 # ---- detection rules ------------------------------------------------------
 
 def r_night_person(c: RuleContext):
-    if c.det.category == "person" and is_night(c.frame.ts) and not c.entity.flagged:
+    if c.det.category == "person" and is_night(c.frame.ts) and not c.entity.flagged and not is_responder(c.det):
         return (f"{c.entity.label} detected at {c.zone} at night, {c.hhmm}",
                 "Track subject with drone camera and keep recording; escalate if they approach the property.")
     return None
@@ -137,7 +147,8 @@ class SiteConfig:
 def make_rules(cfg: SiteConfig = SiteConfig()) -> list[Rule]:
     """The rule set for one site. The default config reproduces RULES exactly."""
     def loiter(c: RuleContext):
-        if c.det.category != "person" or c.det.action in ("leaving", "walking", "unloading", "opening"):
+        if c.det.category != "person" or c.det.action in ("leaving", "walking", "unloading", "opening") \
+                or is_responder(c.det):
             return None
         if c.entity.dwell(c.zone, c.frame.ts) >= timedelta(minutes=cfg.loiter_min) or c.det.action == "loitering":
             dwell = c.entity.dwell(c.zone, c.frame.ts)

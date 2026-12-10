@@ -6,7 +6,7 @@
 
 > **At a glance.** A drone security agent that turns telemetry and video frames (simulated text, or real footage through Gemini) into logged events, rule-based alerts grouped into incidents, a frame-by-frame SQLite index and grounded Q&A. Site door and motion sensors are checked against what the drone sees.
 > - **Curated day:** 39 frames, 11 objects tracked, 9 alerts in 7 incidents from the drone, no daytime false positives. With the site sensors on (the default), 8 sensor trips add 3 alerts, including a confirmed break-in: 12 alerts in 9 incidents. **Real clip:** 31 Gemini frames and 2 alerts, down from 4 after two fixes that the experiments found.
-> - **Tried and measured:** prompt iteration, a VLM self-consistency check, a noise-control ablation, text parser vs Gemini, and short-range re-ID. 49 tests; 20,000 frames in about 3 s.
+> - **Tried and measured:** prompt iteration, a VLM self-consistency check, a noise-control ablation, text parser vs Gemini, and short-range re-ID. 50 tests; 20,000 frames in about 3 s.
 
 ## Feature spec
 
@@ -26,7 +26,7 @@ Every frame passes through one layered pipeline. Text frames and real video shar
 - **Perception.** A lexical parser reads text frames (offline, deterministic). Gemini 2.5 Flash watches real video and returns objects, attributes and actions through a JSON schema. Both return the same `Detection`.
 - **Fusion.** Each frame joins its telemetry: drone ID, time, zone, altitude, battery.
 - **Entity tracking.** Re-ID by signature (e.g. `vehicle:blue:Ford:F150:truck`), with entries, visits, dwell per zone, and a flag after any HIGH or CRITICAL alert. A detection with no attributes ("person") joins a same-kind object seen in that zone within 2 minutes, only if exactly one fits. Identical objects in one frame stay separate.
-- **Event engine.** Ordered, deterministic rules with per-entity cooldowns; the most severe rule wins per sighting. Alerts about one subject under 45 minutes apart form one incident, linked to the subject's earlier incident. Each alert carries simulated drone actions; thresholds come from a per-site config.
+- **Event engine.** Ordered, deterministic rules with per-entity cooldowns; the most severe rule wins per sighting. Alerts about one subject under 45 minutes apart form one incident, linked to the subject's earlier incident. Each alert carries simulated drone actions; thresholds come from a per-site config. Uniformed police and security are logged but raise no night or loitering alert; intrusion and tampering still fire, since a uniform can be faked.
 - **Sensor fusion.** A door contact or motion detector trip is checked against the drone's view of the same zone within 2 minutes, before or after. Door plus a person in view after hours: CRITICAL "break-in confirmed". Trip with no drone view: the drone is sent to look. Motion sensor tripping with nothing in view: flagged for maintenance after the 3rd time. Business hours: logged only.
 - **Memory + index.** SQLite tables `frames`, `detections`, `events`, `alerts`, `sensor_events`, with FTS5 full-text search.
 - **Agentic reasoning.** An intent router answers common questions from SQL and memory; open questions go to Gemini, grounded in memory.
@@ -72,7 +72,7 @@ Key decision: rules stay deterministic code, never delegated to the LLM, because
 
 ## Testing
 
-49 pytest tests pass in under 2 s.
+50 pytest tests pass in under 2 s.
 
 | Area | Test | Checks |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ Key decision: rules stay deterministic code, never delegated to the LLM, because
 | VLM check | `test_vlm_consistency_check_fixes_self_contradiction` | "Train passing" + action "stopped" gives no false alert |
 | Sensor fusion | `test_door_plus_person_in_view_is_a_confirmed_break_in` | Door + intruder in view: CRITICAL, same incident as the fence climb |
 
-The other 42 cover the video player (YOLO boxes embedded safely; stored boxes well-formed), site sensors (a trip waits 2 minutes for the drone; a sensor tripping with nothing in view is flagged; business hours only log; sensors off leave every result unchanged), the analyzer (including tampering wording such as "touching gate lock"), custom frames typed in any order, Gemini output from a second clip (the patrol drone is not an object; "Peugeot", "car" and "hatchback" seconds apart are one car, but never a guess between two), look-alikes and ambiguous matches, two drones (one intruder, one incident; battery per drone), drone actions, site thresholds, index queries, Q&A time windows and entity priority, cooldowns, an emergency (fence climb at 15% battery), short-range re-ID, the VLM pipeline and a 2,000-frame run.
+The other 43 cover uniformed police and security (logged, but no night or loitering alert; climbing is still an intrusion), the video player (YOLO boxes embedded safely; stored boxes well-formed), site sensors (a trip waits 2 minutes for the drone; a sensor tripping with nothing in view is flagged; business hours only log; sensors off leave every result unchanged), the analyzer (including tampering wording such as "touching gate lock"), custom frames typed in any order, Gemini output from a second clip (the patrol drone is not an object; "Peugeot", "car" and "hatchback" seconds apart are one car, but never a guess between two), look-alikes and ambiguous matches, two drones (one intruder, one incident; battery per drone), drone actions, site thresholds, index queries, Q&A time windows and entity priority, cooldowns, an emergency (fence climb at 15% battery), short-range re-ID, the VLM pipeline and a 2,000-frame run.
 
 - **Dynamic inputs:** the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN | drone=drone-2` lines, starting from six ready-made scenarios (night intruder, door and motion sensors, vehicle casing the property, two-drone handover, low battery mid-chase, a quiet working day). A line like `23:05 | warehouse | sensor: side door opened` is a sensor trip. On real video (by default a Skydio X10 clip), the clip plays with YOLO boxes beside what the agent saw at that moment; the experiments below use a patrol-officer clip.
 - **Scale:** 20,000 frames in about 3.2 s on a laptop (0.16 ms/frame, median of 3), with 36 entities, 1,917 alerts, 334 incidents. Re-ID keeps the entity count flat as frames grow.
@@ -211,7 +211,7 @@ I did not simply accept the generated outputs. I reviewed the implementation, ra
 - *Claude*'s first plural rule turned background trucks in the real clip into a tracked "Truck". The diff against the previous output caught it; plurals now need a number.
 - *Claude*'s timeline drew one Plotly line per alert, which is quadratic: a 20,000-frame day took over 10 minutes to render. A headless click-through of every input caught it; drawing all lines in one call brought it to 4 s.
 
-**How I checked it.** 49 tests; a headless run of every dashboard feed and tab after each change; a diff of every feed's output before and after; report numbers regenerated from code; re-runnable experiment scripts; and the live app clicked through in an incognito window, compared line by line with a local run.
+**How I checked it.** 50 tests; a headless run of every dashboard feed and tab after each change; a diff of every feed's output before and after; report numbers regenerated from code; re-runnable experiment scripts; and the live app clicked through in an incognito window, compared line by line with a local run.
 
 **New to me.**
 - **VLMs with structured output.** Getting Gemini to return objects, attributes and actions as JSON, then validating it and handling inconsistent observations (A, B).

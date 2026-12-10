@@ -445,3 +445,22 @@ def test_stored_yolo_boxes_are_well_formed():
         for _, boxes in y["frames"]:
             for c, tid, conf, x1, y1, x2, y2 in boxes:
                 assert 0 <= c < len(y["names"]) and 0 < conf <= 1 and 0 <= x1 <= x2 <= 1 and 0 <= y1 <= y2 <= 1
+
+
+def test_uniformed_responders_are_logged_but_not_treated_as_suspects():
+    frames = parse_custom_frames("""
+    22:00 | parking lot | Person in police uniform walking near parking lot
+    22:01 | parking lot | Person in security guard uniform standing at parking lot
+    22:06 | parking lot | Person in security guard uniform standing at parking lot
+    22:07 | parking lot | Person in dark hoodie standing at parking lot
+    22:20 | back fence | Person in police uniform climbing the back fence
+    """)
+    a = SecurityAgent()
+    a.run(frames)
+    labels = {e.label for e in a.tracker.entities.values()}
+    assert {"Person in police uniform", "Person in security guard"} <= labels  # still logged and tracked
+    rules = [(x.rule, x.entity_id and a.tracker.entities[x.entity_id].label) for x in a.alerts]
+    # no night-person or loitering alert for a uniform; the hoodie still gets one; climbing is still an intrusion
+    assert ("night_person", "Person in dark hoodie") in rules
+    assert not [r for r in rules if r[0] in ("night_person", "loitering") and r[1] != "Person in dark hoodie"]
+    assert ("intrusion", "Person in police uniform") in rules

@@ -356,6 +356,7 @@ def log_html(ts, msg: str) -> str:
     cls = ""
     if msg.startswith("Sensor: "):
         icon, cls, msg = "📡", " sensor", msg[8:]
+        msg = msg[:1].upper() + msg[1:]
     else:
         icon = next((CAT_ICON.get(c, "•") for label, c in LABELS if msg.startswith(label)), "•")
     msg = msg.replace(f", {ts:%H:%M}", "", 1)

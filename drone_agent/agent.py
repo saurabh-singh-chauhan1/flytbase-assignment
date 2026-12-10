@@ -373,13 +373,15 @@ class SecurityAgent:
         def n_of(n: int, word: str) -> str:
             return f"{n} {word}{'s' if n != 1 else ''}"
         inc = f" in {n_of(len(self.incidents()), 'incident')}" if self.alerts else ""
+        nd = len(self.drones)
+        who = "the drone" if nd <= 1 else f"{dict(enumerate(['', '', 'two', 'three', 'four', 'five'])).get(nd) or nd} drones"
         sens = ""
         if self.sensor_events:
             vs = Counter(e.verdict for e in self.sensor_events)
             parts = [f"{vs[v]} {VERDICT_TEXT[v]}" for v in ("confirmed", "unverified", "clear", "animal") if vs[v]]
-            sens = (f", checked {n_of(len(self.sensor_events), 'sensor trip')} against the drone's view "
+            sens = (f", checked {n_of(len(self.sensor_events), 'sensor trip')} against {"the drone's" if len(self.drones) <= 1 else "the drones'"} view "
                     f"({', '.join(parts)})")
-        return (f"Between {span} the drone indexed {n_of(len(self.frames), 'frame')} and tracked "
+        return (f"Between {span} {who} indexed {n_of(len(self.frames), 'frame')} and tracked "
                 f"{n_of(len(ents), 'unique object')}{detail}{sens}, raising {n_of(len(self.alerts), 'alert')}{inc}{crit}.")
 
     # ------------------------------------------------------------------ memory for LLM grounding
