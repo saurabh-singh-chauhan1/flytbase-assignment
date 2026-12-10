@@ -60,11 +60,10 @@ Key decision: the rules stay deterministic code and are never delegated to the L
 | --- | --- | --- |
 | No real drone or dataset | Simulated data still has to tell a believable story | A hand-written 39-frame day with real incidents, a seeded generator for scale, a custom-frame input for live tests, and one real clip through Gemini |
 | "Person loitering at main gate, 00:01" | One frame cannot show loitering, because loitering is about time | Dwell time across consecutive sightings in the same zone (at least 3 min). The 00:01 frame raises "person at night", and loitering fires at 00:04 "since 00:01" |
-| One intruder across 5 frames gives 5 alerts | Alert fatigue makes operators ignore alerts | Per-entity cooldowns, "most severe rule wins", and grouping alerts into incidents. Measured in Experiment C |
-| Single-frame rules miss repeat visitors | Needs memory across the whole video | The entity tracker re-identifies by signature and keeps visits, dwell and a "flagged" status |
-| Real video is noisy | A promo clip has interviews, B-roll and daytime shots | Prompt iteration (A), a self-consistency check (B) and short-range re-ID (E). Experiment D checks the text fallback |
 | LLM answers can invent facts | A security log must be exact | The router answers from SQL and memory first. Gemini gets only open questions, grounded on a bounded memory dump |
 | Gemini free tier returns HTTP 503 under load | The demo must not break | Retry with backoff, then fall back to lighter models. Without a key, the app uses cached output |
+
+Alert fatigue, memory across the video, and noisy real footage are covered with measurements in the next sections and in the Experiments.
 
 ## Context and reasoning across the video
 
@@ -79,27 +78,30 @@ Key decision: the rules stay deterministic code and are never delegated to the L
 
 29 pytest tests pass in under 1 s.
 
-| Area | Example test | Checks |
+| Area | Test | Checks |
 | --- | --- | --- |
-| Logging | `test_truck_logged_correctly` | "Blue Ford F150 spotted at garage, 12:00." |
-| Alerts | `test_alert_raised_at_midnight` | Alert at 00:01, main gate |
-| Context | `test_returning_suspect_uses_context` | Cites "first seen 00:01" |
-| Precision | `test_no_alert_for_normal_daytime_traffic` | No security alerts 08:00 to 18:00 |
-| Noise | `test_cooldown_prevents_alert_spam` | No duplicates per rule and entity |
-| Index | `test_index_query_by_time/_by_object/_full_text` | Exact frame ids |
-| Q&A | `test_qa_show_truck_events`, `test_qa_count` | 8 truck events; F150 entered 2x |
-| Q&A time | `test_qa_after_and_before_time` | "after 10 pm" returns only 22:00 onwards, including the 23:45 suspect |
-| Q&A entity | `test_qa_specific_person_beats_generic_word` | "the person in the black hoodie" returns only that person; "blue vehicle" returns the F150, not the person in blue uniform |
-| Emergency | `test_custom_emergency_scenario` | Climb + 15% battery give intrusion + low battery |
-| Real video | `test_vlm_output_flows_through_pipeline` | VLM JSON reaches tracker, rules and index |
-| VLM check | `test_vlm_consistency_check_fixes_self_contradiction` | "Train passing" + action "stopped" gives no after-hours alert; the person is untouched |
-| Incidents | `test_incidents_group_alerts_per_subject` | 9 alerts give 7 incidents; the 23:45 return links to the first incident; the grouping gap exceeds the cooldown |
-| Re-ID | `test_attributeless_detection_joins_recent_entity_in_same_zone` | "Person" 1 min after the white-shirt person joins them (no duplicate alert); 30 min later it stays separate |
-| Scale | `test_scale_random_day` | 2,000 frames; bounded entities |
+| Logging (brief example) | `test_truck_logged_correctly` | "Blue Ford F150 spotted at garage, 12:00." |
+| Alerts (brief example) | `test_alert_raised_at_midnight` | Alert at 00:01, main gate |
+| Context | `test_returning_suspect_uses_context` | The 23:45 alert cites "first seen 00:01" |
+| Precision | `test_no_alert_for_normal_daytime_traffic` | No security alerts from 08:00 to 18:00 |
+| Incidents | `test_incidents_group_alerts_per_subject` | 9 alerts give 7 incidents; the grouping gap exceeds the cooldown |
+| VLM check | `test_vlm_consistency_check_fixes_self_contradiction` | "Train passing" + action "stopped" gives no false alert |
+
+The other 23 tests cover:
+- the analyzer
+- index queries by time, object and text
+- Q&A: counts, time windows such as "after 10 pm", and a specific person beating a generic word
+- cooldowns
+- an emergency scenario (fence climb at 15% battery)
+- short-range re-ID
+- the VLM pipeline
+- a 2,000-frame scale run
 
 - **Dynamic inputs**: the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN` lines.
 - **Scale**: 20,000 frames in about 3.2 s on a laptop (0.16 ms/frame, median of 3 runs), with 36 entities, 1,917 alerts and 334 incidents. Re-identification keeps the entity count flat as frames grow.
-- **Regression check**: before changing the Q&A router I compared its answers on six existing questions before and after the change. That caught one regression ("show the blue vehicle" started returning the person in blue uniform), which was fixed and is now a test. The same check was run for the re-ID change: across all 1,535 log and alert lines of the curated, random and custom feeds and the real clip, only the three real-clip lines that should change did change.
+- **Regression checks**: every behaviour change was diffed against the previous version's output.
+  - On the Q&A router, this caught "show the blue vehicle" returning the person in blue uniform. It was fixed and is now a test.
+  - For the re-ID change, all 1,535 log and alert lines were diffed. Only the 3 real-clip lines that should change did change.
 
 ## Experiments: what I tried and measured
 

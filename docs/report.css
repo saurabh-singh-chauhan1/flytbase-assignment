@@ -1,15 +1,15 @@
 /* Print stylesheet for docs/REPORT.md -> PDF (see docs/export_pdf.sh) */
 @page {
   size: A4;
-  margin: 16mm 15mm 16mm 15mm;
+  margin: 13mm 14mm 13mm 14mm;
   @bottom-right { content: counter(page) " / " counter(pages); font: 8.5pt system-ui, "Segoe UI", sans-serif; color: #888; }
 }
-html { font: 10pt/1.45 system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1d1d1f; }
+html { font: 9.6pt/1.4 system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1d1d1f; }
 body { max-width: none; margin: 0; }
 
 h1 { font-size: 20pt; margin: 0 0 4pt; letter-spacing: -0.01em; }
 h1 + p { margin-top: 0; color: #555; }
-h2 { font-size: 13pt; margin: 16pt 0 5pt; padding-bottom: 3pt; border-bottom: 1px solid #d8d8dc;
+h2 { font-size: 12.5pt; margin: 12pt 0 4pt; padding-bottom: 3pt; border-bottom: 1px solid #d8d8dc;
      break-after: avoid; }
 h3 { font-size: 11pt; margin: 10pt 0 4pt; break-after: avoid; }
 p, ul, ol { margin: 0 0 6pt; }
@@ -29,4 +29,4 @@ th { background: #f2f2f5; font-weight: 600; }
 
 blockquote { margin: 8pt 0 10pt; padding: 5pt 10pt; border-left: 3px solid #0b5fbf; background: #eef4fc; color: #1d1d1f; }
 blockquote p, blockquote ul { margin: 2pt 0; }
-img { display: block; max-width: 100%; max-height: 100mm; margin: 6pt auto 8pt; break-inside: avoid; }
+img { display: block; max-width: 100%; max-height: 92mm; margin: 6pt auto 8pt; break-inside: avoid; }
