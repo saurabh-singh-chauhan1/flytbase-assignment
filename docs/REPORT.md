@@ -24,16 +24,17 @@ The agent replaces a guard watching screens. It turns a docked drone's video and
 
 ## Approach and architecture
 
-Every frame goes through one pipeline: analyse it, update memory, check the rules, and index it. Simulated text frames and real video use the same pipeline, and only the analyzer changes.
-
-- **Analyzer** turns a frame into structured detections: category, type, colour, make/model, outfit and action. The baseline is a deterministic lexical parser. On real video, Gemini returns the same fields through a JSON schema.
-- **Entity tracker** re-identifies objects by signature (e.g. `vehicle:blue:Ford:F150:truck`). It counts entries and visits, measures dwell time per zone, and marks entities flagged by a HIGH or CRITICAL alert. A detection with no attributes ("person") joins the most recent object of the same kind in the same zone within 2 minutes, instead of becoming a new, anonymous entity.
-- **Rules engine** runs ordered, declarative rules with per-entity cooldowns. Only the most severe rule fires per sighting.
-- **Incidents**: alerts about the same subject (an object, or the drone itself) less than 45 minutes apart form one incident, led by its most severe alert. A returning suspect's incident links to the earlier one. The dashboard shows incidents first, because that is what an operator acts on.
-- **Index**: SQLite tables `frames`, `detections` (one row per object), `events` and `alerts`, plus FTS5 full-text search.
-- **Summary + Q&A**: an intent router answers common questions from SQL and memory. Open questions go to Gemini with a bounded dump of the agent's memory.
+Every frame passes through one layered pipeline. Text frames and real video share it; only the perception layer changes.
 
 ![Architecture](architecture.png)
+
+- **Perception.** A lexical parser reads text frames (offline, deterministic). Gemini 2.5 Flash watches real video and returns objects, attributes and actions through a JSON schema. Both return the same `Detection`.
+- **Fusion.** Each frame joins its telemetry: time, zone, altitude, battery.
+- **Entity tracking.** Objects are re-identified by signature (e.g. `vehicle:blue:Ford:F150:truck`), with entries, visits, dwell time per zone, and a flag after any HIGH or CRITICAL alert. A detection with no attributes ("person") joins the latest object of the same kind in that zone within 2 minutes.
+- **Event engine.** Ordered, deterministic rules with per-entity cooldowns; the most severe rule wins per sighting. Alerts about one subject less than 45 minutes apart form one incident, and a returning suspect's incident links to the earlier one.
+- **Memory + index.** SQLite tables `frames`, `detections`, `events` and `alerts`, with FTS5 full-text search.
+- **Agentic reasoning.** An intent router answers common questions from SQL and memory. Open questions go to Gemini, grounded in the agent's memory.
+- **Next (dashed):** YOLO + ByteTrack in front of the VLM, and vector search over frames.
 
 Key decision: the rules stay deterministic code and are never delegated to the LLM. Security alerts must be explainable, testable and instant. The LLM is used for perception (video) and language (open Q&A).
 
@@ -205,9 +206,19 @@ Alerts never wait for an LLM. The rules run on detector output, and the LLM sits
 
 It wrote most of the code and documents: spec draft, simulator, analyzer, tracker, rules, index, Q&A router, dashboard, tests, Gemini integration and experiment scripts. Gemini 2.5 Flash runs inside the product, for video perception and open Q&A.
 
-**Before the first prompt.** ⟦FILL: what you worked out yourself before prompting: how you read the brief, what you decided the hard parts were, any sketch or plan.⟧
+**Before the first prompt.** I broke the brief into four hard parts:
+1. video understanding: people, vehicles, attributes and actions
+2. telemetry fusion: time, position, altitude, battery
+3. persistent context: recognising an object seen before and answering questions about history
+4. alerting: catching suspicious activity without flooding the operator
 
-**First prompt.** ⟦FILL: paste it word for word from the claude.ai session.⟧
+From that I planned separate modules (analysis, tracking, rules, index, orchestration) and a Streamlit dashboard. The order: a working end-to-end pipeline first, then reliability through tests and experiments.
+
+**First prompt.**
+
+> I have received an assignment to build an Agentic AI-based Drone Security Analyst Agent. Before starting the implementation, I want to understand the problem in depth.
+>
+> Let's first break down the assignment requirements, identify the major technical challenges, and explore possible approaches to solving them. Evaluate different models, tools, and architectural choices, highlighting their advantages, limitations, and trade-offs.
 
 **How I directed the work.** I worked in small steps and asked for a summary or a check before any change.
 1. I had Claude read the project docs and summarise the state back to me before it changed anything. It asked before every push, because a push redeploys the live app.
@@ -227,7 +238,7 @@ It wrote most of the code and documents: spec draft, simulator, analyzer, tracke
 
 **Where the AI was wrong, and how it was caught.**
 - *Gemini* labelled a passing train "stopped", which raised a false after-hours alert. It was spotted while checking the report's numbers, and the root cause turned out to be the schema, which had no "passing" action (Experiment B).
-- *Gemini*'s first video prompt also described interview shots. ⟦CONFIRM: did you spot this yourself?⟧ The prompt was tightened (Experiment A).
+- *Gemini*'s first video prompt also described interview shots, so the prompt was tightened (Experiment A).
 - *Claude* introduced a regression in the Q&A router: "show the blue vehicle" returned the person in blue uniform. A before/after comparison on existing questions caught it, and it is now a test.
 - *Claude* drafted two wrong claims for this report:
   - "5 of 31 daytime frames" (it is 3)
@@ -243,7 +254,10 @@ It wrote most of the code and documents: spec draft, simulator, analyzer, tracke
 - experiment scripts anyone can re-run
 - the live app clicked through in an incognito window, with the event log and tracked objects compared line by line against a local run
 
-**New to me.** ⟦FILL: which tools were new to you (e.g. SQLite FTS5, VLM structured output, Streamlit deploy) and how you learned them.⟧
+**New to me.**
+- **VLMs with structured output.** Getting Gemini to return objects, attributes and actions as JSON, then validating it and handling inconsistent observations (Experiments A, B).
+- **SQLite FTS5.** Full-text indexing of frames, so the agent retrieves history instead of relying on the latest input.
+- **Entity tracking.** Keeping identities across frames from type, colour, make, clothing, zone and time, and seeing where that breaks when objects disappear and reappear.
 
 ## Limitations and next steps
 

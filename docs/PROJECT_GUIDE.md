@@ -89,7 +89,6 @@ docs/                      this guide, report, video script, spec, architecture 
 .streamlit/config.toml     dark theme
 .streamlit/secrets.toml.example
 private/                   assignment PDF (gitignored, confidential)
-CLAUDE.md                  context for Claude Code
 ```
 
 ## 5. Run locally

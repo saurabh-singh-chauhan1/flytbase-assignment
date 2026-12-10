@@ -15,15 +15,6 @@ python -m pytest -q        # 29 tests
 3. Pick the repo and branch, set the main file to `app.py`, and click **Deploy**.
 4. Check that the app is public (Settings, then Sharing). Then open the URL in an incognito window.
 
-### Gemini (real video + reasoning Q&A)
-In Streamlit Cloud, open the app's **Settings**, then **Secrets**, and add:
-```toml
-GEMINI_API_KEY = "your-key"
-```
-Locally, put the same line in `.streamlit/secrets.toml`. That file is gitignored. The app works without a key. It then uses the cached Gemini output in `data/demo_video.json` and the rule-based Q&A.
-
-Alternative: create a Hugging Face Space with the Streamlit/Docker template, upload these files, and use `app.py` as the entry point.
-
 ## Layout
 | File | Role |
 |---|---|
