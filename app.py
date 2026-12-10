@@ -49,13 +49,15 @@ ZONE_ICON = {"dock": "🔌", "main gate": "🚧", "parking lot": "🅿️", "gar
 st.markdown("""
 <style>
 .block-container {padding-top: 3rem; max-width: 1440px;}
+[data-testid="stCaptionContainer"] {opacity: 1 !important;}
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {color: #334155 !important; font-size: .97rem !important;}
 /* sidebar */
 section[data-testid="stSidebar"] {background: linear-gradient(180deg, #DCE7FF 0%, #EEF3FF 40%, #FFFFFF 100%);
                                   border-right: 1px solid #E2E8F0;}
 .brand {font-weight: 800; font-size: 1.3rem; line-height: 1.2;
         background: linear-gradient(90deg, #1D4ED8, #7C3AED); -webkit-background-clip: text; background-clip: text;
         color: transparent;}
-.brand-sub {color: #64748B; font-size: .82rem; margin: .1rem 0 .6rem;}
+.brand-sub {color: #475569; font-size: .88rem; margin: .1rem 0 .6rem;}
 section[data-testid="stSidebar"] [data-testid="stRadioOption"] {background: #fff; border: 1px solid #E2E8F0;
         border-radius: 10px; padding: .35rem .6rem; margin-bottom: .3rem; width: 100%;
         transition: border-color .15s, background .15s;}
@@ -64,7 +66,7 @@ section[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="tr
         background: #EFF6FF; box-shadow: 0 0 0 1px #2563EB inset;}
 .pipe {display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .3rem;}
 .pipe span {background: #fff; border: 1px solid #C7D2FE; color: #3730A3; border-radius: 999px; padding: 0 .5rem;
-            font-size: .74rem;}
+            font-size: .8rem;}
 /* hero */
 .hero {background: linear-gradient(110deg, #1D4ED8 0%, #4F46E5 55%, #0EA5E9 100%); color: #fff; border-radius: 18px;
        padding: 1.1rem 1.5rem; margin-bottom: .9rem; box-shadow: 0 10px 28px rgba(37, 99, 235, .28);
@@ -88,6 +90,7 @@ section[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="tr
 [data-testid="stTab"] {background: #EEF2FA; border-radius: 999px; padding: .3rem 1rem !important; margin-right: .4rem;
                        transition: background .15s;}
 [data-testid="stTab"]:hover {background: #E0E7FF;}
+[data-testid="stTab"] p {font-size: 1.02rem !important; color: #1E293B; font-weight: 500;}
 [data-testid="stTab"][aria-selected="true"] {background: linear-gradient(90deg, #2563EB, #4F46E5);
                                              box-shadow: 0 4px 12px rgba(37, 99, 235, .3);}
 [data-testid="stTab"][aria-selected="true"] p {color: #fff !important; font-weight: 600;}
@@ -104,15 +107,15 @@ section[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="tr
 /* alerts */
 .alert-card {border-left: 5px solid var(--c); background: color-mix(in srgb, var(--c) 7%, #fff); border-radius: 10px;
              padding: .6rem .85rem; margin-bottom: .5rem; box-shadow: 0 1px 4px rgba(15, 23, 42, .05);}
-.alert-card .t {color: #64748B; font-size: .8rem;}
+.alert-card .t {color: #475569; font-size: .86rem;}
 .alert-card .sev {display: inline-block; background: var(--c); color: #fff; border-radius: 6px; padding: 0 .45rem;
                   font-size: .75rem; font-weight: 700; margin-right: .35rem; letter-spacing: .02em;}
-.alert-card .rec {color: #334155; font-size: .84rem; margin-top: .2rem;}
-.alert-card .act {color: #4338CA; font-size: .82rem; margin-top: .1rem;}
+.alert-card .rec {color: #1E293B; font-size: .9rem; margin-top: .2rem;}
+.alert-card .act {color: #3730A3; font-size: .88rem; margin-top: .1rem;}
 /* event log */
-.ev {display: flex; gap: .5rem; align-items: flex-start; padding: .32rem .15rem; border-bottom: 1px solid #EEF2F7;
-     font-size: .86rem; color: #1E293B; line-height: 1.35;}
-.ev .tm {flex: none; font-family: ui-monospace, Consolas, monospace; font-size: .74rem; background: #EEF2FF;
+.ev {display: flex; gap: .5rem; align-items: flex-start; padding: .34rem .15rem; border-bottom: 1px solid #EEF2F7;
+     font-size: .94rem; color: #0F172A; line-height: 1.4;}
+.ev .tm {flex: none; font-family: ui-monospace, Consolas, monospace; font-size: .8rem; background: #EEF2FF;
          color: #3730A3; border-radius: 6px; padding: .05rem .4rem; margin-top: .08rem;}
 .ev .ic {flex: none; width: 1.2rem; text-align: center;}
 .ev.sensor .tm {background: #CCFBF1; color: #0F766E;}
@@ -121,20 +124,20 @@ section[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="tr
 .frame-card {background: #fff; border: 1px solid #E2E8F0; border-radius: 14px; padding: .8rem 1rem;
              box-shadow: 0 2px 8px rgba(15, 23, 42, .05); margin-bottom: .7rem;}
 .chip {display: inline-block; border-radius: 999px; padding: .05rem .6rem; font-size: .78rem; font-weight: 600;
-       margin: 0 .3rem .2rem 0; background: #EEF2FF; color: #3730A3;}
+       margin: 0 .3rem .2rem 0; background: #EEF2FF; color: #312E81;}
 .desc {font-size: 1.06rem; color: #0F172A; margin: .5rem 0 .4rem; border-left: 4px solid #93C5FD; padding-left: .7rem;}
 .obj {display: inline-block; border-radius: 8px; padding: .15rem .55rem; margin: .15rem .3rem .15rem 0; font-size: .83rem;
       background: color-mix(in srgb, var(--c) 12%, #fff); border: 1px solid color-mix(in srgb, var(--c) 40%, #fff);
       color: #0F172A;}
 .obj b {color: var(--c);}
-.muted {color: #94A3B8; font-size: .85rem;}
+.muted {color: #475569; font-size: .95rem;}
 /* sensor verdict cards */
 .vcard {background: #fff; border: 1px solid #E2E8F0; border-left: 5px solid var(--c); border-radius: 12px;
         padding: .55rem .85rem; box-shadow: 0 2px 8px rgba(15, 23, 42, .05);}
 .vcard .n {font-size: 1.7rem; font-weight: 700; color: var(--c); line-height: 1.1;}
-.vcard .l {font-size: .82rem; color: #475569;}
+.vcard .l {font-size: .9rem; color: #334155;}
 .stButton button {border-radius: 10px;}
-.foot {color: #94A3B8; font-size: .8rem; text-align: center; margin: 1.6rem 0 .4rem;}
+.foot {color: #475569; font-size: .9rem; text-align: center; margin: 1.6rem 0 .4rem;}
 </style>""", unsafe_allow_html=True)
 
 PRESETS = {
@@ -578,7 +581,7 @@ def replay_view() -> None:
             st.markdown("<span class='muted'>None.</span>", unsafe_allow_html=True)
         so_far = sum(x.ts <= f.ts for x in alerts)
         known = sum(e.first_seen <= f.ts for e in agent.tracker.entities.values())
-        st.caption(f"Context so far: {so_far} alerts, {known} objects known.")
+        st.caption(f"Context so far: {so_far} alert{'s' if so_far != 1 else ''}, {known} object{'s' if known != 1 else ''} known.")
 
 
 with TAB["▶️ Frame replay"]:
