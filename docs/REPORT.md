@@ -82,7 +82,7 @@ Key decision: rules stay deterministic code, never delegated to the LLM, because
 
 The other 34 cover the analyzer (including tampering wording such as "touching gate lock"), custom frames typed in any order, Gemini output from a second clip (the patrol drone is not an object; "Peugeot", "car" and "hatchback" seconds apart are one car, but never a guess between two), look-alikes and ambiguous matches, two drones (one intruder, one incident; battery per drone), drone actions, site thresholds, index queries, Q&A time windows and entity priority, cooldowns, an emergency (fence climb at 15% battery), short-range re-ID, the VLM pipeline and a 2,000-frame run.
 
-- **Dynamic inputs:** the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN | drone=drone-2` lines.
+- **Dynamic inputs:** the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN | drone=drone-2` lines, starting from five ready-made scenarios (night intruder, vehicle casing the property, two-drone handover, low battery mid-chase, a quiet working day). On real video, the clip plays beside what the agent saw at that moment.
 - **Scale:** 20,000 frames in about 3.2 s on a laptop (0.16 ms/frame, median of 3), with 36 entities, 1,917 alerts, 334 incidents. Re-ID keeps the entity count flat as frames grow.
 - **Regression checks:** every behaviour change was diffed against the previous output. This caught "show the blue vehicle" returning the person in blue uniform (now a test), and a plural rule that turned background trucks into a tracked entity (fixed before commit).
 
@@ -197,7 +197,7 @@ I did not simply accept the generated outputs. I reviewed the implementation, ra
 4. Claude proposed two offline experiments; I chose to run both (B, C).
 5. I asked for the listed limitations to be addressed and for Experiment D. Incidents and short-range re-ID were built; GPS zones, CLIP and a streaming VLM were left as next steps, with reasons.
 6. On the last day I asked for the remaining limitations to be fixed. Claude built look-alikes, vocabulary, multi-drone, drone actions and per-site thresholds, with 7 tests, and left what needs pixels or GPS. A diff of every feed showed only Experiment D changed. I then had the report tightened from 9 pages to 7.
-7. I tested the live app myself with my own frames and a second YouTube clip. That found a missed tampering phrase, frames typed out of order, Gemini listing the patrol drone as a vehicle, and one car named three ways in seconds. Each was fixed with a test, and a diff showed every other feed unchanged.
+7. I tested the live app myself with my own frames and a second YouTube clip. That found a missed tampering phrase, frames typed out of order, Gemini listing the patrol drone as a vehicle, and one car named three ways in seconds. Each was fixed with a test, and a diff showed every other feed unchanged. I then asked for a brighter UI, frame playback, and the video playing in sync with the agent's detections.
 
 **Where the AI was wrong, and how it was caught.**
 - *Gemini* labelled a passing train "stopped", raising a false after-hours alert. Found while checking report numbers; the root cause was the schema (B). Its first prompt also described interview shots (A).
