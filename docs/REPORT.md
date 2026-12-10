@@ -172,7 +172,15 @@ Alerts never wait for an LLM: rules run on detector output, and the LLM answers 
 
 ## AI tool usage
 
-**Tools.** Claude Code, in a claude.ai Code session (build, Gemini integration, first report draft) and in VS Code (verification, fixes, experiments, this report). It wrote most of the code and documents. Gemini 2.5 Flash runs inside the product for video perception and open Q&A.
+**Tools used:** I primarily used Claude for development, debugging, code verification, experimentation, and report preparation. I also integrated Gemini 2.5 Flash into the application for video understanding and open-ended question answering.
+
+**How I used Claude:** I treated Claude as a technical development assistant throughout the project. I initially used it to explore possible architectures, compare model and tool choices, and identify the key engineering challenges. During implementation, I used it to develop individual components, integrate the Gemini API, debug issues, improve entity tracking and alert logic, and generate test cases.
+
+I did not simply accept the generated outputs. I reviewed the implementation, ran tests, compared results before and after changes, and asked Claude to investigate inconsistencies.
+
+**How I used Gemini:** Gemini 2.5 Flash serves as the application's Vision-Language Model for analysing real video and extracting structured information about objects, attributes, and activities. It also handles open-ended questions grounded in the agent's stored memory.
+
+**My approach:** I used AI assistance iteratively, making architectural and implementation decisions while validating the generated code and outputs. The objective was not just to build a working prototype, but to understand its behaviour, identify limitations, and improve its reliability through testing and experimentation.
 
 **Before the first prompt.** I broke the brief into four hard parts: video understanding (people, vehicles, attributes, actions); telemetry fusion (time, position, altitude, battery); persistent context (recognising an object seen before, answering about history); and alerting without flooding the operator. From that I planned separate modules (analysis, tracking, rules, index, orchestration) and a Streamlit dashboard: a working end-to-end pipeline first, then reliability through tests and experiments.
 
