@@ -316,6 +316,8 @@ def test_vlm_ignores_patrol_drone_and_merges_car_synonyms():
     """A promo clip: Gemini listed the patrol drone itself, and one silver car as both 'car' and 'hatchback'."""
     from drone_agent.vlm import VLMAnalyzer, video_to_frames
     video = {"summary": "x", "frames": [
+        {"t": "00:24", "zone": "perimeter road", "description": "Silver Peugeot parked on perimeter road",
+         "objects": [{"category": "vehicle", "type": "car", "color": "silver", "make": "Peugeot", "action": "parked"}]},
         {"t": "00:26", "zone": "warehouse", "description": "Orange drone passing over silver car",
          "objects": [{"category": "vehicle", "type": "drone", "color": "orange", "action": "passing"},
                      {"category": "vehicle", "type": "car", "color": "silver", "action": "parked"}]},
@@ -324,5 +326,17 @@ def test_vlm_ignores_patrol_drone_and_merges_car_synonyms():
     ]}
     a = SecurityAgent(analyzer=VLMAnalyzer())
     a.run(video_to_frames(video, datetime(2026, 12, 8, 23, 58)))
-    assert [e.label for e in a.tracker.entities.values()] == ["Silver car"]
-    assert a.summary().startswith("Between 23:58:26-23:58:33")
+    assert [e.label for e in a.tracker.entities.values()] == ["Silver Peugeot"]  # one car, named once
+    assert a.summary().startswith("Between 23:58:24-23:58:33")
+
+
+def test_partial_vehicle_match_never_guesses():
+    a = SecurityAgent()
+    a.run(parse_custom_frames("22:00 | parking lot | Silver Toyota Camry parked\n"
+                              "22:01 | parking lot | Silver Honda Civic parked\n"
+                              "22:02 | parking lot | Silver car parked"))   # two silver cars could be meant
+    assert len(a.tracker.entities) == 3
+    b = SecurityAgent()
+    b.run(parse_custom_frames("22:00 | parking lot | Silver Toyota Camry parked\n"
+                              "22:30 | parking lot | Silver car parked"))   # 30 min later: too long to assume
+    assert len(b.tracker.entities) == 2

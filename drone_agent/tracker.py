@@ -95,6 +95,22 @@ class EntityTracker:
                 out.append(e.entity_id)
         return out
 
+    def _same_vehicle_less_detail(self, det: Detection, ts: datetime, frame_id: int) -> list[str]:
+        """Vehicles seen within ASSOC_GAP with the same colour and type, where the only difference is a make or
+        model that one of the two descriptions did not name ("silver Peugeot" then "silver car")."""
+        out = []
+        for e in self.entities.values():
+            if e.category != "vehicle":
+                continue
+            _, color, make, model, otype = e.signature.split("#")[0].split(":")
+            last = e.sightings[-1]
+            if (otype == det.obj_type and color == (det.color or "?") and color != "?"
+                    and "?" in (make, det.make or "?") and "?" in (model, det.model or "?")
+                    and (make, model) != (det.make or "?", det.model or "?")
+                    and timedelta(0) <= ts - last.ts <= ASSOC_GAP and last.frame_id != frame_id):
+                out.append(e.entity_id)
+        return out
+
     def _by_signature(self, det: Detection, frame_id: int) -> tuple[str | None, str, int]:
         """Entity for this signature that is not already in this frame. Two identical objects in one frame
         (two blue F150s) cannot be the same entity, so the second gets its own signature "sig#2"."""
@@ -120,6 +136,11 @@ class EntityTracker:
                 eid = cands[0]
             elif cands:
                 self.note = f"{len(cands)} candidates in zone, not merged"
+        elif eid is None and k == 1 and det.category == "vehicle":
+            cands = self._same_vehicle_less_detail(det, ts, frame_id)
+            if len(cands) == 1:
+                eid = cands[0]
+                self.note = f"matched to {eid}: same colour and type, make or model not named"
         is_new = eid is None
         if is_new:
             eid = f"E{len(self.entities) + 1}"

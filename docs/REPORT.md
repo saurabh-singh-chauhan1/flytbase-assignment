@@ -6,7 +6,7 @@
 
 > **At a glance.** A drone security agent that turns telemetry and video frames (simulated text, or real footage through Gemini) into logged events, rule-based alerts grouped into incidents, a frame-by-frame SQLite index and grounded Q&A.
 > - **Curated day:** 39 frames, 11 objects tracked, 9 alerts in 7 incidents, no daytime false positives. **Real clip:** 31 Gemini frames and 2 alerts, down from 4 after two fixes that the experiments found.
-> - **Tried and measured:** prompt iteration, a VLM self-consistency check, a noise-control ablation, text parser vs Gemini, and short-range re-ID. 39 tests; 20,000 frames in about 3 s.
+> - **Tried and measured:** prompt iteration, a VLM self-consistency check, a noise-control ablation, text parser vs Gemini, and short-range re-ID. 40 tests; 20,000 frames in about 3 s.
 
 ## Feature spec
 
@@ -69,7 +69,7 @@ Key decision: rules stay deterministic code, never delegated to the LLM, because
 
 ## Testing
 
-39 pytest tests pass in under 1 s.
+40 pytest tests pass in under 1 s.
 
 | Area | Test | Checks |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ Key decision: rules stay deterministic code, never delegated to the LLM, because
 | Incidents | `test_incidents_group_alerts_per_subject` | 9 alerts give 7 incidents; the grouping gap exceeds the cooldown |
 | VLM check | `test_vlm_consistency_check_fixes_self_contradiction` | "Train passing" + action "stopped" gives no false alert |
 
-The other 33 cover the analyzer (including tampering wording such as "touching gate lock"), custom frames typed in any order, Gemini output from a second clip (the patrol drone is not an object; "hatchback" and "car" are one car), look-alikes and ambiguous matches, two drones (one intruder, one incident; battery per drone), drone actions, site thresholds, index queries, Q&A time windows and entity priority, cooldowns, an emergency (fence climb at 15% battery), short-range re-ID, the VLM pipeline and a 2,000-frame run.
+The other 34 cover the analyzer (including tampering wording such as "touching gate lock"), custom frames typed in any order, Gemini output from a second clip (the patrol drone is not an object; "Peugeot", "car" and "hatchback" seconds apart are one car, but never a guess between two), look-alikes and ambiguous matches, two drones (one intruder, one incident; battery per drone), drone actions, site thresholds, index queries, Q&A time windows and entity priority, cooldowns, an emergency (fence climb at 15% battery), short-range re-ID, the VLM pipeline and a 2,000-frame run.
 
 - **Dynamic inputs:** the "Custom frames" feed re-runs the agent on any `HH:MM | zone | description | battery=NN | alt=NN | drone=drone-2` lines.
 - **Scale:** 20,000 frames in about 3.2 s on a laptop (0.16 ms/frame, median of 3), with 36 entities, 1,917 alerts, 334 incidents. Re-ID keeps the entity count flat as frames grow.
@@ -197,6 +197,7 @@ I did not simply accept the generated outputs. I reviewed the implementation, ra
 4. Claude proposed two offline experiments; I chose to run both (B, C).
 5. I asked for the listed limitations to be addressed and for Experiment D. Incidents and short-range re-ID were built; GPS zones, CLIP and a streaming VLM were left as next steps, with reasons.
 6. On the last day I asked for the remaining limitations to be fixed. Claude built look-alikes, vocabulary, multi-drone, drone actions and per-site thresholds, with 7 tests, and left what needs pixels or GPS. A diff of every feed showed only Experiment D changed. I then had the report tightened from 9 pages to 7.
+7. I tested the live app myself with my own frames and a second YouTube clip. That found a missed tampering phrase, frames typed out of order, Gemini listing the patrol drone as a vehicle, and one car named three ways in seconds. Each was fixed with a test, and a diff showed every other feed unchanged.
 
 **Where the AI was wrong, and how it was caught.**
 - *Gemini* labelled a passing train "stopped", raising a false after-hours alert. Found while checking report numbers; the root cause was the schema (B). Its first prompt also described interview shots (A).
@@ -204,8 +205,9 @@ I did not simply accept the generated outputs. I reviewed the implementation, ra
 - *Claude* drafted two wrong report claims ("5 of 31 daytime frames", it is 3; "no repeat alert because of the cooldown", it is because the person was already flagged). Both checked against data and fixed.
 - *Claude* set the incident gap equal to the cooldown, splitting ongoing situations. The ablation exposed it (C).
 - *Claude*'s first plural rule turned background trucks in the real clip into a tracked "Truck". The diff against the previous output caught it; plurals now need a number.
+- *Claude*'s timeline drew one Plotly line per alert, which is quadratic: a 20,000-frame day took over 10 minutes to render. A headless click-through of every input caught it; drawing all lines in one call brought it to 4 s.
 
-**How I checked it.** 39 tests; a headless run of every dashboard feed and tab after each change; a diff of every feed's output before and after; report numbers regenerated from code; re-runnable experiment scripts; and the live app clicked through in an incognito window, compared line by line with a local run.
+**How I checked it.** 40 tests; a headless run of every dashboard feed and tab after each change; a diff of every feed's output before and after; report numbers regenerated from code; re-runnable experiment scripts; and the live app clicked through in an incognito window, compared line by line with a local run.
 
 **New to me.**
 - **VLMs with structured output.** Getting Gemini to return objects, attributes and actions as JSON, then validating it and handling inconsistent observations (A, B).

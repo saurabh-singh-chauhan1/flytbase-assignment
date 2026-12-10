@@ -6,7 +6,7 @@ Watches a property through a docked drone. It ingests simulated telemetry and te
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
-python -m pytest -q        # 39 tests
+python -m pytest -q        # 40 tests
 ```
 
 ## Deploy (Streamlit Community Cloud, free)

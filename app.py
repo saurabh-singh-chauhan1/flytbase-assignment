@@ -134,6 +134,8 @@ def drone_tag(a) -> str:
 
 def actions_html(a) -> str:
     return f"<div class='rec'>🛸 drone (simulated): {esc(' · '.join(a.actions))}</div>" if a.actions else ""
+
+
 if not frames:
     st.warning("No frames to process.")
     st.stop()
@@ -228,10 +230,12 @@ with tab_over:
         df["label"] = df["entity_id"].map(names).fillna(df["label"])
         fig = px.scatter(df, x="ts", y="label", color="category", hover_data=["zone", "action", "frame_id"],
                          color_discrete_map={"vehicle": "#4F8CFF", "person": "#FF8C42", "animal": "#7BD389"})
-        for a in alerts:
-            fig.add_vline(x=a.ts, line_color=SEV_COLOR[a.severity], line_width=1, opacity=.35)
-        fig.update_layout(height=max(300, 26 * df["label"].nunique() + 120), margin=dict(l=0, r=0, t=10, b=0),
+        # one line per alert, added in a single call (add_vline per alert is quadratic: minutes on a 20k-frame day)
+        lines = [dict(type="line", xref="x", yref="paper", x0=a.ts, x1=a.ts, y0=0, y1=1, opacity=.35,
+                      line=dict(color=SEV_COLOR[a.severity], width=1)) for a in alerts]
+        fig.update_layout(shapes=lines, height=max(300, 26 * df["label"].nunique() + 150), margin=dict(l=0, r=0, t=40, b=0),
                           yaxis_title=None, xaxis_title=None, legend_title=None,
+                          legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
                           plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
         st.plotly_chart(fig, width="stretch")
 
@@ -265,7 +269,7 @@ with tab_replay:
     if video and str(video.get("source", "")).startswith("http"):
         with st.expander("Source video", expanded=False):
             st.video(video["source"])
-    i = st.slider("Frame", 1, len(frames), 1, format="%d") - 1
+    i = st.slider("Frame", 1, len(frames), 1, format="%d") - 1 if len(frames) > 1 else 0
     f, r = frames[i], results[i]
     a, b = st.columns([2, 3])
     with a:
